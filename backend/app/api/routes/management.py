@@ -4,7 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from uuid import uuid4
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import require_roles
 from app.core.identifiers import patient_code_for_id
 from app.core.patient_records import find_duplicate_patient
 from app.core.security import hash_password
@@ -29,16 +29,25 @@ def _doctor_location(payload):
 
 
 @router.get("/departments", response_model=list[DepartmentResponse])
-def list_departments(db: Session = Depends(get_db)):
-    rows = db.scalars(select(Department).where(Department.is_active)).all()
+def list_departments(
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
+):
+    rows = db.scalars(select(Department).where(
+        Department.clinic_id == user.clinic_id,
+        Department.is_active,
+    )).all()
     return rows
 
 
 @router.post("/departments", response_model=DepartmentResponse)
-def create_department(payload: DepartmentCreate, db: Session = Depends(get_db), _=Depends(require_roles("Admin"))):
-    if db.scalar(select(Department).where(Department.name == payload.name)):
+def create_department(payload: DepartmentCreate, db: Session = Depends(get_db), user=Depends(require_roles("Admin"))):
+    if db.scalar(select(Department).where(
+        Department.clinic_id == user.clinic_id,
+        Department.name == payload.name,
+    )):
         raise HTTPException(409, "Department already exists")
-    row = Department(**payload.model_dump())
+    row = Department(clinic_id=user.clinic_id, **payload.model_dump())
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -50,12 +59,16 @@ def update_department(
     department_id: int,
     payload: DepartmentUpdate,
     db: Session = Depends(get_db),
-    _=Depends(require_roles("Admin")),
+    user=Depends(require_roles("Admin")),
 ):
-    row = db.get(Department, department_id)
+    row = db.scalar(select(Department).where(
+        Department.id == department_id,
+        Department.clinic_id == user.clinic_id,
+    ))
     if not row:
         raise HTTPException(404, "Department not found")
     duplicate = db.scalar(select(Department).where(
+        Department.clinic_id == user.clinic_id,
         Department.name == payload.name,
         Department.id != department_id,
     ))
@@ -69,15 +82,18 @@ def update_department(
 
 
 @router.get("/patients", response_model=list[PatientResponse])
-def list_patients(db: Session = Depends(get_db), _=Depends(require_roles("Admin", "Receptionist", "Doctor"))):
-    return db.scalars(select(Patient).where(Patient.is_active)).all()
+def list_patients(db: Session = Depends(get_db), user=Depends(require_roles("Admin", "Receptionist", "Doctor"))):
+    return db.scalars(select(Patient).where(
+        Patient.clinic_id == user.clinic_id,
+        Patient.is_active,
+    )).all()
 
 
 @router.post("/patients", response_model=PatientResponse)
 def create_patient(
     payload: PatientAccountCreate,
     db: Session = Depends(get_db),
-    _=Depends(require_roles("Admin", "Receptionist")),
+    user=Depends(require_roles("Admin", "Receptionist")),
 ):
     full_name = payload.full_name.strip()
     phone = payload.phone.strip()
@@ -93,6 +109,7 @@ def create_patient(
         full_name=full_name,
         phone=phone,
         email=email,
+        clinic_id=user.clinic_id,
     ):
         raise HTTPException(409, "A patient with this email or matching name and phone already exists")
 
@@ -102,6 +119,7 @@ def create_patient(
 
     user = User(
         role_id=role.id,
+        clinic_id=user.clinic_id,
         email=email,
         password_hash=hash_password(payload.password),
         full_name=full_name,
@@ -114,7 +132,12 @@ def create_patient(
         patient_data["email"] = email
         patient_data["full_name"] = full_name
         patient_data["phone"] = phone
-        row = Patient(patient_code=f"TMP-{uuid4().hex[:16]}", user_id=user.id, **patient_data)
+        row = Patient(
+            clinic_id=user.clinic_id,
+            patient_code=f"TMP-{uuid4().hex[:16]}",
+            user_id=user.id,
+            **patient_data,
+        )
         db.add(row)
         db.flush()
         row.patient_code = patient_code_for_id(row.id)
@@ -131,9 +154,12 @@ def update_patient(
     patient_id: int,
     payload: PatientUpdate,
     db: Session = Depends(get_db),
-    _=Depends(require_roles("Admin")),
+    user=Depends(require_roles("Admin")),
 ):
-    row = db.get(Patient, patient_id)
+    row = db.scalar(select(Patient).where(
+        Patient.id == patient_id,
+        Patient.clinic_id == user.clinic_id,
+    ))
     if not row:
         raise HTTPException(404, "Patient not found")
     linked_user = db.get(User, row.user_id) if row.user_id else None
@@ -152,6 +178,7 @@ def update_patient(
         full_name=payload.full_name,
         phone=payload.phone,
         email=email,
+        clinic_id=user.clinic_id,
         exclude_id=patient_id,
     ):
         raise HTTPException(409, "A patient with this email or matching name and phone already exists")
@@ -169,8 +196,15 @@ def update_patient(
 
 
 @router.get("/patients/{patient_id}", response_model=PatientResponse)
-def get_patient(patient_id: int, db: Session = Depends(get_db), _=Depends(require_roles("Admin", "Receptionist", "Doctor"))):
-    row = db.get(Patient, patient_id)
+def get_patient(
+    patient_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor")),
+):
+    row = db.scalar(select(Patient).where(
+        Patient.id == patient_id,
+        Patient.clinic_id == user.clinic_id,
+    ))
     if not row:
         raise HTTPException(404, "Patient not found")
     return row
@@ -179,10 +213,10 @@ def get_patient(patient_id: int, db: Session = Depends(get_db), _=Depends(requir
 @router.get("/doctors", response_model=list[DoctorResponse])
 def list_doctors(
     db: Session = Depends(get_db),
-    user=Depends(get_current_user),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
 ):
     can_view_full_directory = user.role.name in {"Admin", "Receptionist"}
-    rows = db.scalars(select(Doctor)).all()
+    rows = db.scalars(select(Doctor).where(Doctor.clinic_id == user.clinic_id)).all()
     return [
         DoctorResponse(
             id=r.id, department_id=r.department_id, registration_number=r.registration_number,
@@ -202,11 +236,12 @@ def list_doctors(
 def update_own_consultation_fee(
     payload: DoctorFeeUpdate,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user),
+    user=Depends(require_roles("Doctor")),
 ):
-    if user.role.name != "Doctor":
-        raise HTTPException(403, "Permission denied")
-    doctor = db.scalar(select(Doctor).where(Doctor.user_id == user.id))
+    doctor = db.scalar(select(Doctor).where(
+        Doctor.user_id == user.id,
+        Doctor.clinic_id == user.clinic_id,
+    ))
     if not doctor:
         raise HTTPException(404, "Doctor profile not found")
     doctor.consultation_fee = payload.consultation_fee
@@ -224,7 +259,7 @@ def update_own_consultation_fee(
 def create_doctor(
     payload: DoctorCreate,
     db: Session = Depends(get_db),
-    _=Depends(require_roles("Admin", "Receptionist")),
+    user=Depends(require_roles("Admin", "Receptionist")),
 ):
     if db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(409, "Doctor email already exists")
@@ -232,12 +267,26 @@ def create_doctor(
     role = db.scalar(select(Role).where(Role.name == "Doctor"))
     if not role:
         raise HTTPException(500, "Doctor role is missing")
-    user = User(role_id=role.id, email=str(payload.email), password_hash=hash_password(payload.password),
-                full_name=payload.full_name, phone=payload.phone)
-    db.add(user)
+    account = User(
+        role_id=role.id,
+        clinic_id=user.clinic_id,
+        email=str(payload.email),
+        password_hash=hash_password(payload.password),
+        full_name=payload.full_name,
+        phone=payload.phone,
+    )
+    department = db.scalar(select(Department).where(
+        Department.id == payload.department_id,
+        Department.clinic_id == user.clinic_id,
+        Department.is_active == True,
+    ))
+    if not department:
+        raise HTTPException(404, "Department not found")
+    db.add(account)
     db.flush()
     doctor = Doctor(
-        user_id=user.id, department_id=payload.department_id,
+        clinic_id=user.clinic_id,
+        user_id=account.id, department_id=payload.department_id,
         registration_number=payload.registration_number,
         gender=payload.gender,
         specialization=payload.specialization, qualification=payload.qualification,
@@ -256,9 +305,9 @@ def create_doctor(
         specialization=doctor.specialization,
         qualification=doctor.qualification, bio=doctor.bio, address=doctor.address,
         city=doctor.city, state=doctor.state, country=doctor.country,
-        phone=user.phone, consultation_fee=float(doctor.consultation_fee),
+        phone=account.phone, consultation_fee=float(doctor.consultation_fee),
         consultation_fee_currency=doctor.consultation_fee_currency,
-        is_available=doctor.is_available, full_name=user.full_name, email=user.email,
+        is_available=doctor.is_available, full_name=account.full_name, email=account.email,
     )
 
 
@@ -267,9 +316,12 @@ def update_doctor(
     doctor_id: int,
     payload: DoctorUpdate,
     db: Session = Depends(get_db),
-    _=Depends(require_roles("Admin")),
+    user=Depends(require_roles("Admin")),
 ):
-    doctor = db.get(Doctor, doctor_id)
+    doctor = db.scalar(select(Doctor).where(
+        Doctor.id == doctor_id,
+        Doctor.clinic_id == user.clinic_id,
+    ))
     if not doctor:
         raise HTTPException(404, "Doctor not found")
     if db.scalar(select(User).where(User.email == payload.email, User.id != doctor.user_id)):
@@ -279,7 +331,10 @@ def update_doctor(
         Doctor.id != doctor_id,
     )):
         raise HTTPException(409, "Doctor registration number already exists")
-    department = db.get(Department, payload.department_id)
+    department = db.scalar(select(Department).where(
+        Department.id == payload.department_id,
+        Department.clinic_id == user.clinic_id,
+    ))
     if not department or not department.is_active:
         raise HTTPException(404, "Department not found")
     location = _doctor_location(payload)

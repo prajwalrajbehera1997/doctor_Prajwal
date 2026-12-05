@@ -1,6 +1,7 @@
 from app.models.models import (
-    Role, User, PasswordResetToken, Department, Patient, Doctor, DoctorSchedule,
+    Role, Clinic, User, PasswordResetToken, Department, Patient, Doctor, DoctorSchedule,
     DoctorBreak, DoctorBlockedDate, Appointment,
     AppointmentStatusHistory, Consultation, Prescription,
-    PrescriptionItem, Notification, ClinicSetting, AuditLog,
+    PrescriptionItem, Notification, ClinicSetting, ClinicRegistrationRequest,
+    ClinicSubscription, AuditLog,
 )

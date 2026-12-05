@@ -17,3 +17,5 @@ build/
 
 # Database exports
 *.sql
+!database/clinic_management.sql
+!database/migrations/2026_12_04_add_super_admin_clinic_management.sql

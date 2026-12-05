@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import require_roles
 from app.database import get_db
 from app.models.models import Appointment, Doctor, Patient
 
@@ -14,18 +14,34 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 @router.get("/admin")
 def admin_dashboard(
     db: Session = Depends(get_db),
-    _=Depends(require_roles("Admin")),
+    user=Depends(require_roles("Admin")),
 ):
     today = date.today()
-    total_patients = db.scalar(select(func.count(Patient.id))) or 0
-    total_doctors = db.scalar(select(func.count(Doctor.id))) or 0
-    today_appointments = db.scalar(select(func.count(Appointment.id)).where(Appointment.appointment_date == today)) or 0
+    clinic_filter = user.clinic_id
+    total_patients = db.scalar(select(func.count(Patient.id)).where(
+        Patient.clinic_id == clinic_filter,
+    )) or 0
+    total_doctors = db.scalar(select(func.count(Doctor.id)).where(
+        Doctor.clinic_id == clinic_filter,
+    )) or 0
+    today_appointments = db.scalar(select(func.count(Appointment.id)).where(
+        Appointment.clinic_id == clinic_filter,
+        Appointment.appointment_date == today,
+    )) or 0
     status_counts = dict(db.execute(
-        select(Appointment.status, func.count(Appointment.id)).group_by(Appointment.status)
+        select(Appointment.status, func.count(Appointment.id))
+        .where(Appointment.clinic_id == clinic_filter)
+        .group_by(Appointment.status)
     ).all())
-    available_doctors = db.scalar(select(func.count(Doctor.id)).where(Doctor.is_available == True)) or 0
+    available_doctors = db.scalar(select(func.count(Doctor.id)).where(
+        Doctor.clinic_id == clinic_filter,
+        Doctor.is_available == True,
+    )) or 0
     recent = db.scalars(
-        select(Appointment).order_by(Appointment.id.desc()).limit(10)
+        select(Appointment)
+        .where(Appointment.clinic_id == clinic_filter)
+        .order_by(Appointment.id.desc())
+        .limit(10)
     ).all()
     return {
         "total_patients": total_patients,
@@ -53,8 +69,14 @@ def admin_dashboard(
 
 
 @router.get("/doctor")
-def doctor_dashboard(db: Session = Depends(get_db), user=Depends(get_current_user)):
-    doctor = db.scalar(select(Doctor).where(Doctor.user_id == user.id))
+def doctor_dashboard(
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Doctor")),
+):
+    doctor = db.scalar(select(Doctor).where(
+        Doctor.user_id == user.id,
+        Doctor.clinic_id == user.clinic_id,
+    ))
     if not doctor:
         return {
             "today": [],
@@ -65,14 +87,17 @@ def doctor_dashboard(db: Session = Depends(get_db), user=Depends(get_current_use
         }
     today = date.today()
     today_rows = db.scalars(select(Appointment).where(
+        Appointment.clinic_id == user.clinic_id,
         Appointment.doctor_id == doctor.id,
         Appointment.appointment_date == today,
     ).order_by(Appointment.appointment_time)).all()
     upcoming = db.scalars(select(Appointment).where(
+        Appointment.clinic_id == user.clinic_id,
         Appointment.doctor_id == doctor.id,
         Appointment.appointment_date > today,
     ).order_by(Appointment.appointment_date, Appointment.appointment_time).limit(20)).all()
     completed = db.scalar(select(func.count(Appointment.id)).where(
+        Appointment.clinic_id == user.clinic_id,
         Appointment.doctor_id == doctor.id,
         Appointment.status == "Completed",
     )) or 0
@@ -93,9 +118,15 @@ def doctor_dashboard(db: Session = Depends(get_db), user=Depends(get_current_use
 
 
 @router.get("/receptionist")
-def receptionist_dashboard(db: Session = Depends(get_db), _=Depends(require_roles("Admin", "Receptionist"))):
+def receptionist_dashboard(
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin", "Receptionist")),
+):
     today = date.today()
-    rows = db.scalars(select(Appointment).where(Appointment.appointment_date == today).order_by(Appointment.appointment_time)).all()
+    rows = db.scalars(select(Appointment).where(
+        Appointment.clinic_id == user.clinic_id,
+        Appointment.appointment_date == today,
+    ).order_by(Appointment.appointment_time)).all()
     return {
         "today_appointments": [
             {"id": r.id, "booking_id": r.booking_id, "status": r.status,
@@ -110,17 +141,25 @@ def receptionist_dashboard(db: Session = Depends(get_db), _=Depends(require_role
 
 
 @router.get("/patient")
-def patient_dashboard(db: Session = Depends(get_db), user=Depends(get_current_user)):
-    patient = db.scalar(select(Patient).where(Patient.user_id == user.id))
+def patient_dashboard(
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Patient")),
+):
+    patient = db.scalar(select(Patient).where(
+        Patient.user_id == user.id,
+        Patient.clinic_id == user.clinic_id,
+    ))
     if not patient:
         return {"upcoming": [], "history": []}
     today = date.today()
     upcoming = db.scalars(select(Appointment).where(
+        Appointment.clinic_id == user.clinic_id,
         Appointment.patient_id == patient.id,
         Appointment.appointment_date >= today,
         Appointment.status.not_in(["Cancelled", "Rejected", "Completed"]),
     ).order_by(Appointment.appointment_date, Appointment.appointment_time)).all()
     history = db.scalars(select(Appointment).where(
+        Appointment.clinic_id == user.clinic_id,
         Appointment.patient_id == patient.id,
     ).order_by(Appointment.appointment_date.desc()).limit(50)).all()
     serialize = lambda rows: [

@@ -16,15 +16,35 @@ class Role(Base):
     users: Mapped[list["User"]] = relationship(back_populates="role")
 
 
+class Clinic(Base):
+    __tablename__ = "clinics"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(150), unique=True)
+    clinic_type: Mapped[str] = mapped_column(String(30), default="Clinic")
+    logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    country: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    postal_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    registration_number: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="Active")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
     role_id: Mapped[int] = mapped_column(ForeignKey("roles.id"))
+    clinic_id: Mapped[int | None] = mapped_column(ForeignKey("clinics.id"), nullable=True, index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(150))
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    activation_pending: Mapped[bool] = mapped_column(Boolean, default=False)
     role: Mapped["Role"] = relationship(back_populates="users")
 
 
@@ -40,8 +60,10 @@ class PasswordResetToken(Base):
 
 class Department(Base):
     __tablename__ = "departments"
+    __table_args__ = (UniqueConstraint("clinic_id", "name"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
@@ -49,6 +71,7 @@ class Department(Base):
 class Patient(Base):
     __tablename__ = "patients"
     id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
     patient_code: Mapped[str] = mapped_column(String(20), unique=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), unique=True, nullable=True)
     full_name: Mapped[str] = mapped_column(String(150))
@@ -63,9 +86,20 @@ class Patient(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class PatientMedicalHistory(Base):
+    __tablename__ = "patient_medical_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"))
+    description: Mapped[str] = mapped_column(Text)
+    record_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    document_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+
 class Doctor(Base):
     __tablename__ = "doctors"
     id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"))
     registration_number: Mapped[str] = mapped_column(String(50), unique=True)
@@ -123,6 +157,7 @@ class Appointment(Base):
         Index("idx_appt_doctor_slot", "doctor_id", "appointment_date", "appointment_time"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
     booking_id: Mapped[str] = mapped_column(String(30), unique=True)
     patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"))
     doctor_id: Mapped[int | None] = mapped_column(ForeignKey("doctors.id"), nullable=True)
@@ -140,6 +175,7 @@ class Appointment(Base):
     medications: Mapped[str | None] = mapped_column(Text, nullable=True)
     allergies: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
     patient: Mapped["Patient"] = relationship()
     doctor: Mapped["Doctor"] = relationship(foreign_keys=[doctor_id])
     alternative_doctor: Mapped["Doctor"] = relationship(foreign_keys=[alternative_doctor_id])
@@ -201,6 +237,7 @@ class Notification(Base):
     subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
     message: Mapped[str] = mapped_column(Text)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
 
 
 class ClinicSetting(Base):
@@ -214,6 +251,40 @@ class ClinicSetting(Base):
     online_booking_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class ClinicRegistrationRequest(Base):
+    __tablename__ = "clinic_registration_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_name: Mapped[str] = mapped_column(String(150))
+    clinic_type: Mapped[str] = mapped_column(String(30))
+    logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    email: Mapped[str] = mapped_column(String(255))
+    phone: Mapped[str] = mapped_column(String(30))
+    address: Mapped[str] = mapped_column(Text)
+    city: Mapped[str] = mapped_column(String(100))
+    state: Mapped[str] = mapped_column(String(100))
+    country: Mapped[str] = mapped_column(String(100))
+    postal_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    registration_number: Mapped[str] = mapped_column(String(100))
+    administrator_name: Mapped[str] = mapped_column(String(150))
+    administrator_email: Mapped[str] = mapped_column(String(255))
+    administrator_phone: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(20), default="Pending")
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+
+class ClinicSubscription(Base):
+    __tablename__ = "clinic_subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), unique=True, index=True)
+    plan: Mapped[str] = mapped_column(String(30), default="Free")
+    status: Mapped[str] = mapped_column(String(20), default="Active")
+    start_date: Mapped[date] = mapped_column(Date)
+    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -223,3 +294,4 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     details: Mapped[str | None] = mapped_column(Text, nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())

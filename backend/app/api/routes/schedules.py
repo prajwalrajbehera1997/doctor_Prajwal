@@ -15,9 +15,10 @@ from app.schemas.schemas import ScheduleCreate, ScheduleResponse
 router = APIRouter(prefix="/doctors", tags=["Doctor Schedules"])
 
 
-def _lock_schedule_doctor(doctor_id: int, db: Session) -> Doctor:
+def _lock_schedule_doctor(doctor_id: int, db: Session, clinic_id: int) -> Doctor:
     doctor = db.scalar(select(Doctor).where(
         Doctor.id == doctor_id,
+        Doctor.clinic_id == clinic_id,
     ).with_for_update())
     if not doctor:
         raise HTTPException(404, "Doctor not found")
@@ -29,6 +30,7 @@ def _replace_weekly_schedule(
     payload: list[ScheduleCreate],
     db: Session,
     changed_by: int,
+    clinic_id: int,
 ):
     weekdays = [schedule.weekday for schedule in payload]
     if len(weekdays) != 7 or set(weekdays) != set(range(7)):
@@ -36,7 +38,7 @@ def _replace_weekly_schedule(
     if any(schedule.start_time >= schedule.end_time for schedule in payload):
         raise HTTPException(422, "Each schedule start time must be before its end time")
 
-    _lock_schedule_doctor(doctor_id, db)
+    _lock_schedule_doctor(doctor_id, db, clinic_id)
     existing = {
         schedule.weekday: schedule
         for schedule in db.scalars(select(DoctorSchedule).where(DoctorSchedule.doctor_id == doctor_id)).all()
@@ -68,7 +70,10 @@ def _replace_weekly_schedule(
 def _doctor_for_user(user, db: Session):
     if user.role.name != "Doctor":
         raise HTTPException(403, "Permission denied")
-    doctor = db.scalar(select(Doctor).where(Doctor.user_id == user.id))
+    doctor = db.scalar(select(Doctor).where(
+        Doctor.user_id == user.id,
+        Doctor.clinic_id == user.clinic_id,
+    ))
     if not doctor:
         raise HTTPException(404, "Doctor profile not found")
     return doctor
@@ -94,7 +99,7 @@ def update_my_weekly_schedule(
     user=Depends(get_current_user),
 ):
     doctor = _doctor_for_user(user, db)
-    return _replace_weekly_schedule(doctor.id, payload, db, user.id)
+    return _replace_weekly_schedule(doctor.id, payload, db, user.id, user.clinic_id)
 
 
 @router.post("/{doctor_id}/schedules", response_model=ScheduleResponse)
@@ -106,7 +111,7 @@ def upsert_schedule(
 ):
     if payload.start_time >= payload.end_time:
         raise HTTPException(422, "Start time must be before end time")
-    _lock_schedule_doctor(doctor_id, db)
+    _lock_schedule_doctor(doctor_id, db, user.clinic_id)
     row = db.scalar(select(DoctorSchedule).where(
         DoctorSchedule.doctor_id == doctor_id,
         DoctorSchedule.weekday == payload.weekday,
@@ -137,11 +142,16 @@ def replace_weekly_schedule(
     db: Session = Depends(get_db),
     user=Depends(require_roles("Admin")),
 ):
-    return _replace_weekly_schedule(doctor_id, payload, db, user.id)
+    return _replace_weekly_schedule(doctor_id, payload, db, user.id, user.clinic_id)
 
 
 @router.get("/{doctor_id}/schedules", response_model=list[ScheduleResponse])
-def list_schedules(doctor_id: int, db: Session = Depends(get_db)):
+def list_schedules(
+    doctor_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
+):
+    _lock_schedule_doctor(doctor_id, db, user.clinic_id)
     return db.scalars(select(DoctorSchedule).where(DoctorSchedule.doctor_id == doctor_id)).all()
 
 
@@ -151,8 +161,9 @@ def block_date(
     blocked_date: date,
     reason: str | None = None,
     db: Session = Depends(get_db),
-    _=Depends(require_roles("Admin")),
+    user=Depends(require_roles("Admin")),
 ):
+    _lock_schedule_doctor(doctor_id, db, user.clinic_id)
     existing = db.scalar(select(DoctorBlockedDate).where(
         DoctorBlockedDate.doctor_id == doctor_id,
         DoctorBlockedDate.blocked_date == blocked_date,

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.database import get_db
-from app.models.models import User
+from app.models.models import Clinic, User
 
 security = HTTPBearer()
 
@@ -27,6 +27,10 @@ def get_current_user(
     user = db.get(User, user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Inactive or unknown user")
+    if user.role.name != "SuperAdmin":
+        clinic = db.get(Clinic, user.clinic_id) if user.clinic_id else None
+        if not clinic or clinic.status != "Active":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Clinic access is inactive")
     return user
 
 

@@ -2,10 +2,10 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from app.core.config import settings
-from app.api.routes import auth, appointments, dashboard, management, schedules
+from app.api.routes import auth, appointments, dashboard, management, schedules, super_admin
 
 app = FastAPI(
     title="Smart Clinic Management API",
@@ -34,29 +34,65 @@ app.add_middleware(
 )
 
 
-# Database error handler
+def _mysql_error_code(exc: Exception) -> int | None:
+    original = getattr(exc, "orig", None)
+    args = getattr(original, "args", ())
+    return args[0] if args and isinstance(args[0], int) else None
+
+
+def _database_error_detail(exc):
+    if "YOUR_MYSQL_PASSWORD" in settings.database_url:
+        return (
+            "DATABASE_URL still contains the example password. Configure the "
+            "database connection in backend/.env, then restart the backend."
+        )
+
+    code = _mysql_error_code(exc)
+    if code == 1045:
+        return (
+            "MySQL rejected the configured credentials. Check the username and "
+            "password in backend/.env."
+        )
+    if code == 1049:
+        return (
+            "The configured database was not found. Check the database name in "
+            "backend/.env."
+        )
+    if code == 1146:
+        return (
+            "The database is reachable, but a required SmartClinic table is "
+            "missing. Back up the existing database and apply the migrations in "
+            "database/migrations/ in date order, including "
+            "2026_12_04_add_super_admin_clinic_management.sql. Do not import the "
+            "fresh-install schema over an existing database."
+        )
+    return (
+        "The clinic database connection failed. Check DATABASE_URL in "
+        "backend/.env and verify that the database server is reachable."
+    )
+
+
 @app.exception_handler(OperationalError)
 async def database_error_handler(
     _request: Request,
-    _exc: OperationalError
+    exc: OperationalError
 ):
-    if "YOUR_MYSQL_PASSWORD" in settings.database_url:
-        detail = (
-            "MySQL is running, but its password is not configured. "
-            "Create clinic-management/backend/.env from .env.example, "
-            "replace YOUR_MYSQL_PASSWORD with your MySQL password, "
-            "then restart the backend."
-        )
-    else:
-        detail = (
-            "The clinic database connection failed. Check the username "
-            "and password in backend/.env and ensure "
-            "database/clinic_management.sql was imported."
-        )
-
     return JSONResponse(
         status_code=503,
-        content={"detail": detail},
+        content={"detail": _database_error_detail(exc)},
+    )
+
+
+@app.exception_handler(ProgrammingError)
+async def database_programming_error_handler(
+    _request: Request,
+    exc: ProgrammingError,
+):
+    if _mysql_error_code(exc) != 1146:
+        raise exc
+    return JSONResponse(
+        status_code=503,
+        content={"detail": _database_error_detail(exc)},
     )
 
 
@@ -98,3 +134,5 @@ app.include_router(management.router, prefix="/api")
 app.include_router(schedules.router, prefix="/api")
 app.include_router(appointments.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
+app.include_router(super_admin.router, prefix="/api")
+app.include_router(super_admin.public_router, prefix="/api")

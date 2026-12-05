@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.routes.management import create_doctor, list_doctors, update_doctor
 from app.database import Base
-from app.models.models import Department, Doctor, Role, User
+from app.models.models import Clinic, Department, Doctor, Role, User
 from app.schemas.schemas import DoctorCreate, DoctorUpdate
 
 
@@ -14,36 +14,51 @@ class DoctorExportPermissionTests(unittest.TestCase):
         self.engine = create_engine("sqlite+pysqlite:///:memory:")
         Base.metadata.create_all(self.engine)
         self.db = Session(self.engine)
+        self.clinic = Clinic(name="Test Clinic", status="Active")
+        self.db.add(self.clinic)
+        self.db.flush()
 
         patient_role = Role(name="Patient")
+        admin_role = Role(name="Admin")
         receptionist_role = Role(name="Receptionist")
         doctor_role = Role(name="Doctor")
-        self.db.add_all([patient_role, receptionist_role, doctor_role])
+        self.db.add_all([patient_role, admin_role, receptionist_role, doctor_role])
         self.db.flush()
 
         self.patient = User(
             role_id=patient_role.id,
+            clinic_id=self.clinic.id,
             email="patient@example.com",
             password_hash="test",
             full_name="Test Patient",
         )
         self.receptionist = User(
             role_id=receptionist_role.id,
+            clinic_id=self.clinic.id,
             email="reception@example.com",
             password_hash="test",
             full_name="Test Receptionist",
         )
         doctor_user = User(
             role_id=doctor_role.id,
+            clinic_id=self.clinic.id,
             email="doctor@example.com",
             password_hash="test",
             full_name="Test Doctor",
             phone="+441234567890",
         )
-        self.department = Department(name="General Medicine")
-        self.db.add_all([self.patient, self.receptionist, doctor_user, self.department])
+        self.admin = User(
+            role_id=admin_role.id,
+            clinic_id=self.clinic.id,
+            email="admin@example.com",
+            password_hash="test",
+            full_name="Test Admin",
+        )
+        self.department = Department(clinic_id=self.clinic.id, name="General Medicine")
+        self.db.add_all([self.patient, self.receptionist, doctor_user, self.admin, self.department])
         self.db.flush()
         self.db.add(Doctor(
+            clinic_id=self.clinic.id,
             user_id=doctor_user.id,
             department_id=self.department.id,
             registration_number="DOC-1001",
@@ -86,6 +101,7 @@ class DoctorExportPermissionTests(unittest.TestCase):
                 country="United Kingdom",
             ),
             self.db,
+            self.receptionist,
         )
         self.assertEqual(created.gender, "Female")
 
@@ -104,6 +120,7 @@ class DoctorExportPermissionTests(unittest.TestCase):
                 is_available=True,
             ),
             self.db,
+            self.admin,
         )
         self.assertEqual(updated.gender, "Male")
         listed = {doctor.id: doctor.gender for doctor in list_doctors(self.db, self.patient)}

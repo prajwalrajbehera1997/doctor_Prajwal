@@ -121,6 +121,7 @@ export function InternationalPhoneInput({
   phone,
   onChange,
   name,
+  label = 'Phone number',
   required = false,
   autoComplete = 'tel-national',
 }) {
@@ -136,7 +137,7 @@ export function InternationalPhoneInput({
 
   return (
     <label>
-      Phone number
+      {label}
       <span className="phone-input-row">
         <span className="phone-country-code" aria-label="Country calling code">
           {callingCode || 'Select country'}

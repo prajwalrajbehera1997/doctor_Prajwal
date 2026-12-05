@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import get_current_user
+from app.api.deps import require_roles
 from app.core.identifiers import booking_code_for_id, patient_code_for_id
 from app.core.patient_records import find_duplicate_patient
 from app.database import get_db
@@ -15,7 +15,7 @@ from app.services.appointment_scheduling import (
     find_next_available_slots,
 )
 from app.models.models import (
-    Appointment, AppointmentStatusHistory, Doctor, DoctorBlockedDate,
+    Appointment, AppointmentStatusHistory, Department, Doctor, DoctorBlockedDate,
     DoctorBreak, DoctorSchedule, Notification, Patient, Role, User,
 )
 from app.schemas.schemas import (
@@ -34,30 +34,36 @@ def _is_released(status: str | None) -> bool:
     return (status or "").strip().lower() in RELEASED_STATUSES
 
 
-def _lock_doctor(db: Session, doctor_id: int) -> Doctor:
+def _lock_doctor(db: Session, doctor_id: int, clinic_id: int) -> Doctor:
     doctor = db.scalar(
-        select(Doctor).where(Doctor.id == doctor_id).with_for_update()
+        select(Doctor).where(
+            Doctor.id == doctor_id,
+            Doctor.clinic_id == clinic_id,
+        ).with_for_update()
     )
     if not doctor:
         raise HTTPException(404, "Doctor not found")
     return doctor
 
 
-def _lock_doctors(db: Session, *doctor_ids: int | None) -> None:
+def _lock_doctors(db: Session, clinic_id: int, *doctor_ids: int | None) -> None:
     for doctor_id in sorted({value for value in doctor_ids if value is not None}):
-        _lock_doctor(db, doctor_id)
+        _lock_doctor(db, doctor_id, clinic_id)
 
 
-def _lock_appointment(db: Session, appointment_id: int) -> Appointment:
-    current = db.get(Appointment, appointment_id)
+def _lock_appointment(db: Session, appointment_id: int, clinic_id: int) -> Appointment:
+    current = db.scalar(select(Appointment).where(
+        Appointment.id == appointment_id,
+        Appointment.clinic_id == clinic_id,
+    ))
     if not current:
         raise HTTPException(404, "Appointment not found")
     doctor_id = current.doctor_id
     appointment_state = (current.appointment_date, current.appointment_time, current.status)
-    _lock_doctors(db, doctor_id)
+    _lock_doctors(db, clinic_id, doctor_id)
     row = db.scalar(
         select(Appointment)
-        .where(Appointment.id == appointment_id)
+        .where(Appointment.id == appointment_id, Appointment.clinic_id == clinic_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -76,12 +82,14 @@ def _has_confirmed_appointment(
     doctor_id: int,
     appointment_date: date,
     appointment_time: time,
+    clinic_id: int,
     exclude_appointment_id: int | None = None,
 ) -> bool:
     query = select(Appointment.id).where(
         Appointment.doctor_id == doctor_id,
         Appointment.appointment_date == appointment_date,
         Appointment.appointment_time == appointment_time,
+        Appointment.clinic_id == clinic_id,
         func.lower(Appointment.status).not_in(NON_BLOCKING_STATUSES),
     )
     if exclude_appointment_id is not None:
@@ -100,6 +108,7 @@ def _reallocate_pending_appointments(
         Appointment.appointment_time == confirmed_appointment.appointment_time,
         func.lower(Appointment.status) == "pending",
         Appointment.id != confirmed_appointment.id,
+        Appointment.clinic_id == confirmed_appointment.clinic_id,
     ).order_by(Appointment.id).with_for_update()).all()
     if not pending_appointments:
         return
@@ -109,6 +118,7 @@ def _reallocate_pending_appointments(
         confirmed_appointment.doctor_id,
         confirmed_appointment.appointment_date,
         confirmed_appointment.appointment_time,
+        confirmed_appointment.clinic_id,
         set(),
         len(pending_appointments),
     )
@@ -162,6 +172,7 @@ def _reallocate_pending_appointments(
         ).where(
             Role.name.in_(["Admin", "Receptionist"]),
             User.is_active == True,
+            User.clinic_id == confirmed_appointment.clinic_id,
         )).all()
         for pending in pending_appointments[len(destinations):]:
             for staff_user_id in staff_user_ids:
@@ -181,11 +192,17 @@ def available_slots(
     doctor_id: int,
     appointment_date: str,
     db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
 ):
     date = datetime.strptime(appointment_date, "%Y-%m-%d").date()
     now = datetime.now()
     if date < now.date():
         return []
+    if not db.scalar(select(Doctor.id).where(
+        Doctor.id == doctor_id,
+        Doctor.clinic_id == user.clinic_id,
+    )):
+        raise HTTPException(404, "Doctor not found")
     weekday = date.weekday()
     schedule = db.scalar(select(DoctorSchedule).where(
         DoctorSchedule.doctor_id == doctor_id,
@@ -238,7 +255,7 @@ def available_slots(
 def create_appointment(
     payload: AppointmentCreate,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
 ):
     now = datetime.now()
     if payload.appointment_date < now.date() or (
@@ -247,13 +264,19 @@ def create_appointment(
         raise HTTPException(409, "Selected appointment time has already passed")
 
     if user.role.name == "Patient":
-        patient = db.scalar(select(Patient).where(Patient.user_id == user.id))
+        patient = db.scalar(select(Patient).where(
+            Patient.user_id == user.id,
+            Patient.clinic_id == user.clinic_id,
+        ))
         if payload.patient_id is not None and (
             patient is None or payload.patient_id != patient.id
         ):
             raise HTTPException(403, "Patients can only book using their own profile")
     else:
-        patient = db.get(Patient, payload.patient_id) if payload.patient_id else None
+        patient = db.scalar(select(Patient).where(
+            Patient.id == payload.patient_id,
+            Patient.clinic_id == user.clinic_id,
+        )) if payload.patient_id else None
         if payload.patient_id is not None and patient is None:
             raise HTTPException(404, "Patient not found")
 
@@ -263,12 +286,14 @@ def create_appointment(
             full_name=payload.patient.full_name,
             phone=payload.patient.phone,
             email=str(payload.patient.email) if payload.patient.email else None,
+            clinic_id=user.clinic_id,
         )
         if patient and user.role.name == "Patient" and patient.user_id not in {None, user.id}:
             raise HTTPException(409, "A patient record with these details is already linked to another account")
         if not patient:
             patient = Patient(
                 patient_code=f"TMP-{uuid4().hex[:16]}",
+                clinic_id=user.clinic_id,
                 user_id=user.id if user.role.name == "Patient" else None,
                 **payload.patient.model_dump(),
             )
@@ -281,7 +306,19 @@ def create_appointment(
         for field, value in payload.patient.model_dump().items():
             setattr(patient, field, value)
 
-    doctor = _lock_doctor(db, payload.doctor_id)
+    doctor = _lock_doctor(db, payload.doctor_id, user.clinic_id)
+    department = db.scalar(select(Department).where(
+        Department.id == payload.department_id,
+        Department.clinic_id == user.clinic_id,
+        Department.is_active == True,
+    ))
+    if not department:
+        raise HTTPException(404, "Department not found")
+    if payload.alternative_doctor_id is not None and not db.scalar(select(Doctor.id).where(
+        Doctor.id == payload.alternative_doctor_id,
+        Doctor.clinic_id == user.clinic_id,
+    )):
+        raise HTTPException(404, "Alternative doctor not found")
     if not doctor.is_available:
         raise HTTPException(409, "Selected doctor is unavailable")
     if payload.consultation_mode == "In-person":
@@ -309,11 +346,12 @@ def create_appointment(
     if not (schedule.start_time <= payload.appointment_time < schedule.end_time):
         raise HTTPException(409, "Selected time is outside doctor working hours")
     if _has_confirmed_appointment(
-        db, doctor.id, payload.appointment_date, payload.appointment_time,
+        db, doctor.id, payload.appointment_date, payload.appointment_time, user.clinic_id,
     ):
         raise HTTPException(409, "This time slot is already booked")
 
     row = Appointment(
+        clinic_id=user.clinic_id,
         booking_id=f"TMP-{uuid4().hex[:16]}",
         patient_id=patient.id,
         doctor_id=payload.doctor_id,
@@ -358,12 +396,12 @@ def list_appointments(
     status: str | None = None,
     appointment_date: str | None = None,
     doctor_id: int | None = None,
-    user=Depends(get_current_user),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
 ):
     query = select(Appointment).options(
         selectinload(Appointment.patient),
         selectinload(Appointment.doctor),
-    )
+    ).where(Appointment.clinic_id == user.clinic_id)
     if status:
         query = query.where(Appointment.status == status)
     if appointment_date:
@@ -372,33 +410,70 @@ def list_appointments(
     if doctor_id:
         query = query.where(Appointment.doctor_id == doctor_id)
     if user.role.name == "Doctor":
-        doctor = db.scalar(select(Doctor).where(Doctor.user_id == user.id))
+        doctor = db.scalar(select(Doctor).where(
+            Doctor.user_id == user.id,
+            Doctor.clinic_id == user.clinic_id,
+        ))
         if doctor:
             query = query.where(Appointment.doctor_id == doctor.id)
     elif user.role.name == "Patient":
-        patient = db.scalar(select(Patient).where(Patient.user_id == user.id))
+        patient = db.scalar(select(Patient).where(
+            Patient.user_id == user.id,
+            Patient.clinic_id == user.clinic_id,
+        ))
         if patient:
             query = query.where(Appointment.patient_id == patient.id)
     return db.scalars(query.order_by(Appointment.appointment_date.desc(), Appointment.appointment_time.desc())).all()
 
 
 @router.get("/{appointment_id}", response_model=AppointmentResponse)
-def get_appointment(appointment_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
-    row = db.get(Appointment, appointment_id)
+def get_appointment(
+    appointment_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
+):
+    row = db.scalar(select(Appointment).where(
+        Appointment.id == appointment_id,
+        Appointment.clinic_id == user.clinic_id,
+    ))
     if not row:
         raise HTTPException(404, "Appointment not found")
+    if user.role.name == "Patient":
+        patient = db.scalar(select(Patient).where(
+            Patient.user_id == user.id,
+            Patient.clinic_id == user.clinic_id,
+        ))
+        if not patient or row.patient_id != patient.id:
+            raise HTTPException(404, "Appointment not found")
+    if user.role.name == "Doctor":
+        doctor = db.scalar(select(Doctor).where(
+            Doctor.user_id == user.id,
+            Doctor.clinic_id == user.clinic_id,
+        ))
+        if not doctor or row.doctor_id != doctor.id:
+            raise HTTPException(404, "Appointment not found")
     return row
 
 
 @router.patch("/{appointment_id}/cancel", response_model=AppointmentResponse)
-def cancel_appointment(appointment_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    row = _lock_appointment(db, appointment_id)
+def cancel_appointment(
+    appointment_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
+):
+    row = _lock_appointment(db, appointment_id, user.clinic_id)
     if user.role.name == "Patient":
-        patient = db.scalar(select(Patient).where(Patient.user_id == user.id))
+        patient = db.scalar(select(Patient).where(
+            Patient.user_id == user.id,
+            Patient.clinic_id == user.clinic_id,
+        ))
         if not patient or row.patient_id != patient.id:
             raise HTTPException(404, "Appointment not found")
     elif user.role.name == "Doctor":
-        doctor = db.scalar(select(Doctor).where(Doctor.user_id == user.id))
+        doctor = db.scalar(select(Doctor).where(
+            Doctor.user_id == user.id,
+            Doctor.clinic_id == user.clinic_id,
+        ))
         if not doctor or row.doctor_id != doctor.id:
             raise HTTPException(404, "Appointment not found")
     elif user.role.name not in {"Admin", "Receptionist"}:
@@ -416,14 +491,29 @@ def reschedule_appointment(
     appointment_id: int,
     payload: RescheduleRequest,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor", "Patient")),
 ):
-    row = _lock_appointment(db, appointment_id)
+    row = _lock_appointment(db, appointment_id, user.clinic_id)
+    if user.role.name == "Patient":
+        patient = db.scalar(select(Patient).where(
+            Patient.user_id == user.id,
+            Patient.clinic_id == user.clinic_id,
+        ))
+        if not patient or row.patient_id != patient.id:
+            raise HTTPException(404, "Appointment not found")
+    elif user.role.name == "Doctor":
+        doctor = db.scalar(select(Doctor).where(
+            Doctor.user_id == user.id,
+            Doctor.clinic_id == user.clinic_id,
+        ))
+        if not doctor or row.doctor_id != doctor.id:
+            raise HTTPException(404, "Appointment not found")
     if row.doctor_id and not _is_released(row.status) and _has_confirmed_appointment(
         db,
         row.doctor_id,
         payload.appointment_date,
         payload.appointment_time,
+        row.clinic_id,
         exclude_appointment_id=row.id,
     ):
         raise HTTPException(409, "This time slot is already booked")
@@ -446,13 +536,19 @@ def update_appointment(
     appointment_id: int,
     payload: AppointmentUpdate,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user),
+    user=Depends(require_roles("Admin", "Receptionist", "Doctor")),
 ):
-    current = db.get(Appointment, appointment_id)
+    current = db.scalar(select(Appointment).where(
+        Appointment.id == appointment_id,
+        Appointment.clinic_id == user.clinic_id,
+    ))
     if not current:
         raise HTTPException(404, "Appointment not found")
     if user.role.name == "Doctor":
-        doctor = db.scalar(select(Doctor).where(Doctor.user_id == user.id))
+        doctor = db.scalar(select(Doctor).where(
+            Doctor.user_id == user.id,
+            Doctor.clinic_id == user.clinic_id,
+        ))
         if not doctor or current.doctor_id != doctor.id:
             raise HTTPException(404, "Appointment not found")
         if payload.doctor_id is not None:
@@ -469,10 +565,10 @@ def update_appointment(
     original_doctor_id = current.doctor_id
     original_state = (current.appointment_date, current.appointment_time, current.status)
     target_doctor_id = payload.doctor_id if payload.doctor_id is not None else original_doctor_id
-    _lock_doctors(db, original_doctor_id, target_doctor_id)
+    _lock_doctors(db, user.clinic_id, original_doctor_id, target_doctor_id)
     row = db.scalar(
         select(Appointment)
-        .where(Appointment.id == appointment_id)
+        .where(Appointment.id == appointment_id, Appointment.clinic_id == user.clinic_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -493,6 +589,7 @@ def update_appointment(
             target_doctor_id,
             row.appointment_date,
             row.appointment_time,
+            row.clinic_id,
             exclude_appointment_id=row.id,
         )
     ):

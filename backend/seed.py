@@ -1,15 +1,14 @@
 from sqlalchemy import select
 
 from app.database import SessionLocal
-from app.core.security import hash_password
-from app.models.models import Role, User
+from app.models.models import Clinic, Role, User
 
 
 def seed():
     db = SessionLocal()
     try:
         roles = {}
-        for name in ("Admin", "Receptionist", "Doctor", "Patient"):
+        for name in ("Admin", "Receptionist", "Doctor", "Patient", "SuperAdmin"):
             role = db.scalar(select(Role).where(Role.name == name))
             if not role:
                 role = Role(name=name)
@@ -17,26 +16,18 @@ def seed():
                 db.flush()
             roles[name] = role
 
-        def create_user(email, name, role_name, password="Password123"):
-            user = db.scalar(select(User).where(User.email == email))
-            if not user:
-                user = User(
-                    role_id=roles[role_name].id,
-                    email=email,
-                    password_hash=hash_password(password),
-                    full_name=name,
-                    phone="555-0100",
-                )
-                db.add(user)
-                db.flush()
-            return user
+        clinic = db.scalar(select(Clinic).order_by(Clinic.id).limit(1))
+        if not clinic:
+            clinic = Clinic(name="Smart Clinic", status="Active")
+            db.add(clinic)
+            db.flush()
 
-        create_user("admin@smartclinic.com", "Clinic Administrator", "Admin")
-        create_user("reception@smartclinic.com", "Reception Desk", "Receptionist")
+        for user in db.scalars(select(User).where(User.clinic_id.is_(None))):
+            if user.role_id != roles["SuperAdmin"].id:
+                user.clinic_id = clinic.id
+
         db.commit()
-        print("Seeded development accounts:")
-        print("  admin@smartclinic.com / Password123")
-        print("  reception@smartclinic.com / Password123")
+        print("Seeded roles and default clinic.")
     finally:
         db.close()
 

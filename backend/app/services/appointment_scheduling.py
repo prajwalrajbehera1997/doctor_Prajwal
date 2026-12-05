@@ -17,6 +17,7 @@ def find_next_available_slots(
     doctor_id: int,
     start_date: date,
     start_time: time,
+    clinic_id: int,
     reserved_slots: set[tuple[date, time]],
     slots_needed: int,
 ) -> list[tuple[date, time]]:
@@ -49,6 +50,7 @@ def find_next_available_slots(
             Appointment.appointment_date,
             Appointment.appointment_time,
         ).where(
+            Appointment.clinic_id == clinic_id,
             Appointment.doctor_id == doctor_id,
             Appointment.appointment_date >= start_date,
             Appointment.appointment_date <= last_date,
@@ -170,6 +172,7 @@ def reschedule_future_appointments_outside_weekly_schedule(
             doctor_id,
             old_date,
             old_time,
+            appointment.clinic_id,
             reserved_slots,
             1,
         )
@@ -223,6 +226,7 @@ def reschedule_future_appointments_outside_weekly_schedule(
         ).where(
             Role.name.in_(["Admin", "Receptionist"]),
             User.is_active == True,
+            User.clinic_id == appointments[0].clinic_id,
         )).all()
         for appointment in unresolved:
             for staff_user_id in staff_user_ids:

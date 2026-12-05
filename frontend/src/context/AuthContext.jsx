@@ -3,6 +3,21 @@ import { currencyForRegion } from '../utils/currencies';
 
 const AuthContext = createContext(null);
 
+const avatarStorageKey = (profile) => {
+  const identity = profile?.email?.trim().toLowerCase() || profile?.id;
+  return identity ? `clinic_avatar_${identity}` : null;
+};
+
+const readStoredUser = () => {
+  const stored = localStorage.getItem('clinic_user');
+  if (!stored) return null;
+
+  const profile = JSON.parse(stored);
+  const key = avatarStorageKey(profile);
+  const avatar = key ? localStorage.getItem(key) : null;
+  return avatar ? { ...profile, avatar_data_url: avatar } : profile;
+};
+
 const defaultPreferences = () => {
   const locale = navigator.language || 'en-US';
   const region = locale.split('-').find((part) => part.length === 2 && part === part.toUpperCase()) || 'US';
@@ -27,16 +42,18 @@ const readPreferences = (userKey) => {
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
-    const stored = localStorage.getItem('clinic_user');
-    return stored ? JSON.parse(stored) : null;
+    return readStoredUser();
   });
   const [preferences, setPreferences] = useState(() => readPreferences(user?.email?.toLowerCase() || user?.id));
 
   const login = (token, profile) => {
+    const key = avatarStorageKey(profile);
+    const avatar = key ? localStorage.getItem(key) : null;
+    const authenticatedUser = avatar ? { ...profile, avatar_data_url: avatar } : profile;
     localStorage.setItem('clinic_token', token);
     localStorage.setItem('clinic_user', JSON.stringify(profile));
-    setUser(profile);
-    setPreferences(readPreferences(profile.email?.toLowerCase() || profile.id));
+    setUser(authenticatedUser);
+    setPreferences(readPreferences(authenticatedUser.email?.toLowerCase() || authenticatedUser.id));
   };
 
   const logout = () => {
@@ -47,7 +64,17 @@ export function AuthProvider({ children }) {
 
   const updateUser = (profile) => {
     const updatedUser = { ...user, ...profile };
-    localStorage.setItem('clinic_user', JSON.stringify(updatedUser));
+    const key = avatarStorageKey(updatedUser);
+    if (Object.prototype.hasOwnProperty.call(profile, 'avatar_data_url') && key) {
+      if (profile.avatar_data_url) {
+        localStorage.setItem(key, profile.avatar_data_url);
+      } else {
+        localStorage.removeItem(key);
+      }
+    }
+    const storedUser = { ...updatedUser };
+    delete storedUser.avatar_data_url;
+    localStorage.setItem('clinic_user', JSON.stringify(storedUser));
     setUser(updatedUser);
   };
 

@@ -8,7 +8,7 @@ from app.api.routes.appointments import _reallocate_pending_appointments
 from app.api.routes.schedules import _replace_weekly_schedule
 from app.database import Base
 from app.models.models import (
-    Appointment, AppointmentStatusHistory, Department, Doctor, DoctorSchedule,
+    Appointment, AppointmentStatusHistory, Clinic, Department, Doctor, DoctorSchedule,
     Notification, Patient, Role, User,
 )
 from app.schemas.schemas import ScheduleCreate
@@ -19,6 +19,9 @@ class AppointmentReallocationTests(unittest.TestCase):
         self.engine = create_engine("sqlite+pysqlite:///:memory:")
         Base.metadata.create_all(self.engine)
         self.db = Session(self.engine)
+        self.clinic = Clinic(name="Test Clinic", status="Active")
+        self.db.add(self.clinic)
+        self.db.flush()
 
     def tearDown(self):
         self.db.close()
@@ -32,27 +35,31 @@ class AppointmentReallocationTests(unittest.TestCase):
 
         patient_user = User(
             role_id=patient_role.id,
+            clinic_id=self.clinic.id,
             email="patient@example.test",
             password_hash="test",
             full_name="Test Patient",
         )
         doctor_user = User(
             role_id=doctor_role.id,
+            clinic_id=self.clinic.id,
             email="doctor@example.test",
             password_hash="test",
             full_name="Test Doctor",
         )
-        department = Department(name="General Medicine")
+        department = Department(clinic_id=self.clinic.id, name="General Medicine")
         self.db.add_all([patient_user, doctor_user, department])
         self.db.flush()
 
         patient = Patient(
+            clinic_id=self.clinic.id,
             patient_code="PAT-1001",
             user_id=patient_user.id,
             full_name=patient_user.full_name,
             phone="+911234567890",
         )
         doctor = Doctor(
+            clinic_id=self.clinic.id,
             user_id=doctor_user.id,
             department_id=department.id,
             registration_number="DOC-1001",
@@ -71,6 +78,7 @@ class AppointmentReallocationTests(unittest.TestCase):
             is_active=True,
         ))
         confirmed_appointment = Appointment(
+            clinic_id=self.clinic.id,
             booking_id="APT-1001",
             patient_id=patient.id,
             doctor_id=doctor.id,
@@ -82,6 +90,7 @@ class AppointmentReallocationTests(unittest.TestCase):
             status="Confirmed",
         )
         pending_appointment = Appointment(
+            clinic_id=self.clinic.id,
             booking_id="APT-1002",
             patient_id=patient.id,
             doctor_id=doctor.id,
@@ -125,27 +134,31 @@ class AppointmentReallocationTests(unittest.TestCase):
 
         patient_user = User(
             role_id=patient_role.id,
+            clinic_id=self.clinic.id,
             email="patient2@example.test",
             password_hash="test",
             full_name="Test Patient Two",
         )
         doctor_user = User(
             role_id=doctor_role.id,
+            clinic_id=self.clinic.id,
             email="doctor2@example.test",
             password_hash="test",
             full_name="Test Doctor Two",
         )
-        department = Department(name="Family Medicine")
+        department = Department(clinic_id=self.clinic.id, name="Family Medicine")
         self.db.add_all([patient_user, doctor_user, department])
         self.db.flush()
 
         patient = Patient(
+            clinic_id=self.clinic.id,
             patient_code="PAT-2001",
             user_id=patient_user.id,
             full_name=patient_user.full_name,
             phone="+911234567891",
         )
         doctor = Doctor(
+            clinic_id=self.clinic.id,
             user_id=doctor_user.id,
             department_id=department.id,
             registration_number="DOC-2001",
@@ -163,6 +176,7 @@ class AppointmentReallocationTests(unittest.TestCase):
             is_active=True,
         ))
         pending = Appointment(
+            clinic_id=self.clinic.id,
             booking_id="APT-2001",
             patient_id=patient.id,
             doctor_id=doctor.id,
@@ -174,6 +188,7 @@ class AppointmentReallocationTests(unittest.TestCase):
             status="Pending",
         )
         confirmed = Appointment(
+            clinic_id=self.clinic.id,
             booking_id="APT-2002",
             patient_id=patient.id,
             doctor_id=doctor.id,
@@ -202,6 +217,7 @@ class AppointmentReallocationTests(unittest.TestCase):
             weekly_schedule,
             self.db,
             doctor_user.id,
+            self.clinic.id,
         )
 
         self.assertEqual(pending.status, "Pending")
