@@ -1,6 +1,6 @@
 import { useForm } from 'react-hook-form';
 import { useNavigate, Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import PasswordInput from '../components/PasswordInput';
@@ -10,7 +10,13 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, user } = useAuth();
+
+  useEffect(() => {
+    if (user) {
+      navigate(user.role === 'SuperAdmin' ? '/super-admin' : '/dashboard', { replace: true });
+    }
+  }, [navigate, user]);
 
   const submit = async (values) => {
     setLoading(true);
@@ -18,7 +24,7 @@ export default function Login() {
     try {
       const { data } = await api.post('/auth/login', values);
       login(data.access_token, { role: data.role, full_name: data.full_name, email: values.email.toLowerCase() });
-      navigate('/dashboard');
+      navigate(data.role === 'SuperAdmin' ? '/super-admin' : '/dashboard');
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to sign in');
     } finally {
@@ -37,7 +43,8 @@ export default function Login() {
         <PasswordInput label="Password" required minLength={6} registration={register('password')} />
         <div className="forgot-link"><Link to="/forgot-password">Forgot password?</Link></div>
         <button className="primary-btn" disabled={loading}>{loading ? 'Signing in...' : 'Sign in'}</button>
-        <div className="auth-footer">New patient? <Link to="/register">Create an account</Link></div>
+        <div className="auth-footer"><Link to="/register">Register as a patient</Link></div>
+        <div className="auth-footer"><Link to="/register-clinic">Register a clinic or hospital</Link> · Sign in after approval</div>
       </form>
     </div>
   );

@@ -1,4 +1,4 @@
-from datetime import date, time
+from datetime import date, datetime, time
 from typing import Literal
 from pydantic import BaseModel, EmailStr, Field
 
@@ -14,6 +14,84 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=72)
     phone: str = Field(min_length=1, max_length=30)
     country: str = Field(min_length=1, max_length=100)
+    clinic_id: int | None = Field(default=None, gt=0)
+
+
+class ClinicCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=150)
+    clinic_type: Literal["Clinic", "Hospital"]
+    logo_url: str | None = Field(default=None, max_length=500)
+    email: EmailStr
+    phone: str = Field(min_length=1, max_length=30)
+    address: str = Field(min_length=1)
+    city: str = Field(min_length=1, max_length=100)
+    state: str = Field(min_length=1, max_length=100)
+    country: str = Field(min_length=1, max_length=100)
+    postal_code: str | None = Field(default=None, max_length=20)
+    registration_number: str | None = Field(default=None, max_length=100)
+    administrator_name: str = Field(min_length=2, max_length=150)
+    administrator_email: EmailStr
+    administrator_phone: str = Field(min_length=1, max_length=30)
+
+
+class ClinicUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    clinic_type: Literal["Clinic", "Hospital"] | None = None
+    logo_url: str | None = Field(default=None, max_length=500)
+    email: EmailStr | None = None
+    phone: str | None = Field(default=None, min_length=1, max_length=30)
+    address: str | None = Field(default=None, min_length=1)
+    city: str | None = Field(default=None, min_length=1, max_length=100)
+    state: str | None = Field(default=None, min_length=1, max_length=100)
+    country: str | None = Field(default=None, min_length=1, max_length=100)
+    postal_code: str | None = Field(default=None, max_length=20)
+
+
+class ClinicRegistrationRequestCreate(ClinicCreate):
+    password: str = Field(min_length=8, max_length=72)
+    registration_number: str | None = Field(default=None, max_length=100)
+
+
+class ClinicStatusUpdate(BaseModel):
+    status: Literal["Active", "Inactive", "Suspended"]
+
+
+class UserStatusUpdate(BaseModel):
+    is_active: bool
+
+
+class ClinicRejection(BaseModel):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class ClinicSubscriptionUpdate(BaseModel):
+    plan: Literal["Free", "Basic", "Professional", "Enterprise"]
+    status: Literal["Active", "Inactive", "Expired", "Suspended"]
+    start_date: date
+    expiry_date: date | None = None
+
+
+class ClinicRegistrationRequestResponse(BaseModel):
+    id: int
+    clinic_name: str
+    clinic_type: str
+    logo_url: str | None
+    email: str
+    phone: str
+    address: str
+    city: str
+    state: str
+    country: str
+    postal_code: str | None
+    registration_number: str
+    administrator_name: str
+    administrator_email: str
+    administrator_phone: str
+    status: str
+    rejection_reason: str | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -25,6 +103,7 @@ class UserResponse(BaseModel):
     full_name: str
     email: str
     role: str
+    clinic_id: int | None = None
     phone: str | None = None
 
     model_config = {"from_attributes": True}
@@ -40,6 +119,7 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     role: str
     full_name: str
+    clinic_id: int | None = None
 
 
 class ProfileResponse(BaseModel):
@@ -47,6 +127,7 @@ class ProfileResponse(BaseModel):
     full_name: str
     email: str
     role: str
+    clinic_id: int | None = None
     phone: str | None = None
     patient_id: int | None = None
     patient_code: str | None = None

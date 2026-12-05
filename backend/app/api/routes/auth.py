@@ -2,9 +2,7 @@ import hashlib
 import logging
 import secrets
 import smtplib
-import ssl
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,12 +11,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.email import send_email
 from app.core.identifiers import patient_code_for_id
 from app.core.patient_records import find_duplicate_patient
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_db
 from app.api.deps import get_current_user
-from app.models.models import Doctor, PasswordResetToken, Patient, Role, User
+from app.models.models import Clinic, ClinicRegistrationRequest, Doctor, PasswordResetToken, Patient, Role, User
 from app.schemas.schemas import (
     ForgotPasswordRequest, LoginRequest, ProfileResponse, ProfileUpdate,
     RegisterRequest, ResetPasswordRequest, TokenResponse, UserResponse,
@@ -29,19 +28,12 @@ logger = logging.getLogger(__name__)
 
 
 def _send_reset_email(recipient: str, reset_url: str):
-    message = EmailMessage()
-    message["Subject"] = "Reset your Smart Clinic password"
-    message["From"] = settings.email_from
-    message["To"] = recipient
-    message.set_content(
+    send_email(
+        recipient,
+        "Reset your Smart Clinic password",
         "Use this link within 30 minutes to reset your Smart Clinic password:\n\n"
         f"{reset_url}\n\nIf you did not request this, you can ignore this email."
     )
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-        smtp.starttls(context=ssl.create_default_context())
-        if settings.smtp_username and settings.smtp_password:
-            smtp.login(settings.smtp_username, settings.smtp_password)
-        smtp.send_message(message)
 
 
 @router.post("/register", response_model=UserResponse, status_code=201)
@@ -57,14 +49,31 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         raise HTTPException(409, "Email is already registered. Please sign in or use a different email.")
     if db.scalar(select(Patient.id).where(func.lower(Patient.email) == email)):
         raise HTTPException(409, "This email is already on a patient record. Contact the clinic to link your account.")
-    if find_duplicate_patient(db, full_name=full_name, phone=phone, email=None):
-        raise HTTPException(409, "A patient record with this name and phone already exists. Contact the clinic.")
-
     role = db.scalar(select(Role).where(Role.name == "Patient"))
     if not role:
         raise HTTPException(500, "Patient role is missing")
+    clinic_id = payload.clinic_id
+    if clinic_id is None:
+        active_clinics = db.scalars(
+            select(Clinic.id).where(Clinic.status == "Active").order_by(Clinic.id)
+        ).all()
+        if len(active_clinics) != 1:
+            raise HTTPException(422, "Choose a clinic to create your patient account")
+        clinic_id = active_clinics[0]
+    clinic = db.get(Clinic, clinic_id)
+    if not clinic or clinic.status != "Active":
+        raise HTTPException(404, "Active clinic not found")
+    if find_duplicate_patient(
+        db,
+        full_name=full_name,
+        phone=phone,
+        email=None,
+        clinic_id=clinic.id,
+    ):
+        raise HTTPException(409, "A patient record with this name and phone already exists. Contact the clinic.")
     user = User(
         role_id=role.id,
+        clinic_id=clinic.id,
         email=email,
         password_hash=hash_password(payload.password),
         full_name=full_name,
@@ -75,6 +84,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         db.flush()
         patient = Patient(
             patient_code=f"TMP-{uuid4().hex[:16]}",
+            clinic_id=clinic.id,
             user_id=user.id,
             full_name=full_name,
             phone=phone,
@@ -94,6 +104,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         full_name=user.full_name,
         email=user.email,
         role="Patient",
+        clinic_id=user.clinic_id,
         phone=user.phone,
     )
 
@@ -105,13 +116,25 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(401, "Invalid email or password")
     if not user.is_active:
+        if user.role.name == "Admin" and user.clinic_id is None:
+            latest_request = db.scalar(
+                select(ClinicRegistrationRequest)
+                .where(func.lower(ClinicRegistrationRequest.administrator_email) == email)
+                .order_by(ClinicRegistrationRequest.id.desc())
+            )
+            if latest_request and latest_request.status == "Rejected":
+                raise HTTPException(403, "Your clinic registration was not approved")
+            raise HTTPException(403, "Your clinic registration is waiting for approval")
         raise HTTPException(403, "Account is inactive")
-    if user.role.name in {"Admin", "Receptionist"} and user.email.rsplit("@", 1)[-1].lower() != "smartclinic.com":
-        raise HTTPException(403, "Admin and Reception Desk accounts must use an @smartclinic.com email address")
+    if user.role.name != "SuperAdmin":
+        clinic = db.get(Clinic, user.clinic_id) if user.clinic_id else None
+        if not clinic or clinic.status != "Active":
+            raise HTTPException(403, "Your clinic account is inactive")
     return TokenResponse(
         access_token=create_access_token(str(user.id), user.role.name),
         role=user.role.name,
         full_name=user.full_name,
+        clinic_id=user.clinic_id,
     )
 
 
@@ -127,7 +150,7 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
 
     user = db.scalar(select(User).where(User.email == str(payload.email)))
     development_reset_token = None
-    if user and user.is_active:
+    if user and (user.is_active or user.activation_pending):
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         reset_token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(reset_token.encode()).hexdigest()
@@ -176,10 +199,13 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
         raise HTTPException(400, "Reset link is invalid or expired")
 
     user = db.get(User, reset_record.user_id)
-    if not user or not user.is_active:
+    if not user or (not user.is_active and not user.activation_pending):
         raise HTTPException(400, "Reset link is invalid or expired")
     reset_record.used_at = now
     user.password_hash = hash_password(payload.new_password)
+    if user.activation_pending:
+        user.is_active = True
+        user.activation_pending = False
     db.execute(
         update(PasswordResetToken)
         .where(
@@ -205,6 +231,7 @@ def _profile_response(user: User, db: Session):
         full_name=user.full_name,
         email=user.email,
         role=user.role.name,
+        clinic_id=user.clinic_id,
         phone=user.phone,
         patient_id=patient.id if patient else None,
         patient_code=patient.patient_code if patient else None,

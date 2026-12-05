@@ -88,6 +88,7 @@ label { display: flex; flex-direction: column; gap: 7px; color: #536d7c; font-si
 input, select, textarea { width: 100%; border: 1px solid #dfe8ec; border-radius: 8px; background: white; color: #17324d; padding: 11px 12px; outline: none; }
 input, select, textarea { min-width: 0; }
 input:focus, select:focus, textarea:focus { border-color: #087f8c; box-shadow: 0 0 0 3px rgba(8,127,140,.09); }
+input[readonly] { background: #f4f7f8; color: #17324d; cursor: default; }
 textarea { min-height: 92px; resize: vertical; }
 .primary-btn, .secondary-btn { border: 0; border-radius: 8px; padding: 11px 16px; cursor: pointer; font-weight: 800; }
 .primary-btn { background: #087f8c; color: white; }
@@ -221,6 +222,66 @@ textarea { min-height: 92px; resize: vertical; }
 .booking-id strong { color: #087f8c; font-size: 20px; letter-spacing: .04em; }
 .booking-success-details { display: flex; justify-content: center; gap: 20px; margin-bottom: 22px; }
 .success-link { display: inline-flex; text-decoration: none; }
+.super-admin-shell { min-height: 100vh; display: grid; grid-template-columns: 252px minmax(0,1fr); background: #f4f7f9; }
+.super-admin-sidebar { position: sticky; top: 0; height: 100vh; min-width: 0; display: flex; flex-direction: column; padding: 20px 12px; background: #087f8c; color: white; }
+.super-admin-sidebar .brand-mark { color: #087f8c; }
+.super-admin-label { margin: 22px 10px 0; color: #d8f3f5; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.super-admin-sidebar nav { min-height: 0; display: flex; flex-direction: column; gap: 4px; margin-top: 12px; overflow-y: auto; }
+.super-admin-sidebar .nav-link { gap: 10px; padding: 10px; color: #d8e5eb; font-size: 13px; }
+.super-admin-sidebar .nav-link.active, .super-admin-sidebar .nav-link:hover { background: rgba(255,255,255,.14); color: white; }
+.super-admin-sidebar .logout { width: 100%; margin-top: auto; cursor: pointer; }
+.super-admin-main { min-width: 0; }
+.super-admin-topbar { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 30px; border-bottom: 1px solid #e6edf1; background: white; }
+.super-admin-topbar > div { display: flex; flex-direction: column; gap: 3px; }
+.super-admin-topbar small { color: #78909c; }
+.super-admin-badge { padding: 6px 10px; border-radius: 999px; background: #e4f5f5; color: #087f8c; font-size: 12px; font-weight: 800; }
+.super-admin-content { width: 100%; max-width: 1600px; margin-inline: auto; padding: clamp(18px,3vw,32px); }
+.super-admin-stat-grid { grid-template-columns: repeat(4,minmax(150px,1fr)); }
+.super-admin-chart-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; margin-bottom: 22px; }
+.super-admin-chart { min-width: 0; padding-bottom: 8px; }
+.super-admin-chart .panel-heading { margin-bottom: 8px; }
+.super-admin-empty-chart { display: grid; height: 270px; place-items: center; margin: 0; color: #78909c; }
+.super-admin-table-panel { min-width: 0; overflow: hidden; }
+.super-admin-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 16px; margin-bottom: 18px; }
+.super-admin-filters label { flex: 1 1 220px; }
+.super-admin-filters > button { min-height: 42px; }
+.super-admin-inline-filter { min-width: 160px; }
+.super-admin-actions { min-width: 245px; white-space: nowrap; }
+.super-admin-actions .compact { margin: 2px; }
+.table-subtext { display: block; margin-top: 4px; color: #78909c; font-size: 12px; font-weight: 400; }
+.danger-btn { color: #b42318; background: #fff0ef; }
+.super-admin-modal-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(20,40,55,.52); }
+.super-admin-modal { width: min(840px,100%); max-height: min(92vh,900px); overflow-y: auto; padding: 0 20px 20px; }
+.super-admin-modal-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 -20px 18px; }
+.super-admin-form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; margin-bottom: 18px; }
+.form-grid-wide { grid-column: 1 / -1; }
+.super-admin-form-divider { padding: 12px 0 0; border-top: 1px solid #edf1f3; color: #17324d; font-weight: 800; }
+.super-admin-details { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; padding: 20px; }
+.super-admin-details > div { min-width: 0; padding: 12px; border: 1px solid #edf1f3; border-radius: 8px; }
+.super-admin-details dt { color: #78909c; font-size: 12px; }
+.super-admin-details dd { margin: 5px 0 0; overflow-wrap: anywhere; font-weight: 700; }
+.super-admin-clinic-logo { display: block; max-width: 150px; max-height: 100px; object-fit: contain; margin: 12px 20px; }
+.super-admin-request-actions { display: grid; gap: 7px; min-width: 150px; margin-top: 9px; }
+.super-admin-request-actions textarea { min-height: 58px; font-size: 12px; }
+.super-admin-inline-filter { display: flex; flex-direction: column; gap: 7px; }
+.super-admin-privacy-note { margin: 0 0 18px; color: #708794; font-size: 13px; }
+.super-admin-single-stat { grid-template-columns: minmax(220px,360px); }
+.super-admin-empty-state { padding: 28px; color: #78909c; text-align: center; }
+.super-admin-notification-list { display: grid; gap: 12px; }
+.super-admin-notification { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px; }
+.super-admin-notification.unread { border-left: 4px solid #087f8c; }
+.super-admin-notification h2 { margin: 0; font-size: 16px; }
+.super-admin-notification p { margin: 8px 0; color: #536d7c; }
+.super-admin-notification small { color: #78909c; }
+.super-admin-settings-panel { max-width: 760px; padding: 22px; }
+.super-admin-settings-panel h2 { margin: 0; }
+.super-admin-profile-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; max-width: 760px; padding: 22px; }
+.super-admin-profile-form button { width: fit-content; }
+.subscription-row-form { display: grid; grid-template-columns: repeat(4,minmax(120px,1fr)) auto; gap: 8px; align-items: center; }
+.clinic-registration-card { max-width: 780px; }
+.clinic-registration-card h2.form-section-title { margin: 0; font-size: 16px; }
+.clinic-registration-card .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.clinic-registration-page { align-items: start; }
 @media (max-width: 900px) {
   .app-shell { grid-template-columns: 76px minmax(0,1fr); }
   .brand span:last-child, .nav-link span { display: none; }
@@ -233,6 +294,10 @@ textarea { min-height: 92px; resize: vertical; }
   .dashboard-hero { align-items: flex-start; flex-direction: column; }
   .dashboard-hero-actions { justify-content: flex-start; }
   .booking-review dl { grid-template-columns: 1fr; }
+  .super-admin-shell { grid-template-columns: 205px minmax(0,1fr); }
+  .super-admin-sidebar .brand span:last-child, .super-admin-sidebar .nav-link span { display: inline; }
+  .super-admin-stat-grid { grid-template-columns: repeat(2,minmax(150px,1fr)); }
+  .subscription-row-form { grid-template-columns: repeat(2,minmax(120px,1fr)); }
 }
 @media (max-width: 620px) {
   .app-shell { display: block; }
@@ -264,4 +329,24 @@ textarea { min-height: 92px; resize: vertical; }
   .doctor-fee-content { grid-template-columns: 1fr; }
   .doctor-fee-form .primary-btn { width: 100%; }
   .auth-card { padding: 24px; }
+  .super-admin-shell { display: block; padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .super-admin-sidebar { position: fixed; z-index: 20; top: auto; right: 0; bottom: 0; left: 0; width: 100%; height: calc(70px + env(safe-area-inset-bottom)); flex-direction: row; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); }
+  .super-admin-sidebar .brand, .super-admin-label { display: none; }
+  .super-admin-sidebar nav { height: 56px; width: 100%; flex: 1; flex-direction: row; align-items: center; gap: 4px; margin: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .super-admin-sidebar nav::-webkit-scrollbar { display: none; }
+  .super-admin-sidebar .nav-link { flex: 0 0 46px; width: 46px; height: 46px; justify-content: center; padding: 0; }
+  .super-admin-sidebar .nav-link span { display: none; }
+  .super-admin-sidebar .logout { flex: 0 0 46px; width: 46px; height: 46px; margin: 0; padding: 0; }
+  .super-admin-topbar { height: 64px; padding: 0 16px; }
+  .super-admin-content { padding: 20px 16px 24px; }
+  .super-admin-stat-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .super-admin-chart-grid { grid-template-columns: 1fr; }
+  .super-admin-form-grid, .super-admin-profile-form, .super-admin-details, .clinic-registration-card .form-grid { grid-template-columns: 1fr; }
+  .super-admin-form-grid .form-grid-wide, .clinic-registration-card .form-grid-wide { grid-column: auto; }
+  .super-admin-notification { align-items: flex-start; flex-direction: column; }
+  .super-admin-modal-backdrop { padding: 8px; }
+  .super-admin-modal { max-height: 96vh; padding-inline: 14px; }
+  .super-admin-modal-heading { margin-inline: -14px; }
+  .subscription-row-form { grid-template-columns: 1fr; }
+  .super-admin-single-stat { grid-template-columns: 1fr; }
 }
