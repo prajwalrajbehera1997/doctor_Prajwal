@@ -4,8 +4,8 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.models import (
-    Appointment, AppointmentStatusHistory, DoctorBlockedDate, DoctorBreak,
-    DoctorSchedule, Notification, Role, User,
+    Appointment, AppointmentReminder, AppointmentStatusHistory, DoctorBlockedDate,
+    DoctorBreak, DoctorSchedule, Notification, Role, User,
 )
 
 NON_BLOCKING_STATUSES = {"pending", "cancelled", "canceled", "rejected"}
@@ -123,7 +123,7 @@ def reschedule_future_appointments_outside_weekly_schedule(
     db: Session,
     doctor_id: int,
     changed_by: int,
-) -> None:
+) -> list[Appointment]:
     now = datetime.now()
     schedules = {
         schedule.weekday: schedule
@@ -164,6 +164,7 @@ def reschedule_future_appointments_outside_weekly_schedule(
     reserved_slots: set[tuple[date, time]] = set()
     unresolved = []
     patients_needing_contact = []
+    rescheduled = []
     for appointment in affected:
         old_date = appointment.appointment_date
         old_time = appointment.appointment_time
@@ -193,6 +194,13 @@ def reschedule_future_appointments_outside_weekly_schedule(
         new_date, new_time = replacement[0]
         appointment.appointment_date = new_date
         appointment.appointment_time = new_time
+        reminder = db.scalar(select(AppointmentReminder).where(
+            AppointmentReminder.appointment_id == appointment.id,
+        ))
+        if reminder:
+            reminder.patient_sent = False
+            reminder.doctor_sent = False
+        rescheduled.append(appointment)
         db.add(AppointmentStatusHistory(
             appointment_id=appointment.id,
             old_status=appointment.status,
@@ -253,3 +261,4 @@ def reschedule_future_appointments_outside_weekly_schedule(
                         "has no portal account for an in-app notification. Please contact them."
                     ),
                 ))
+    return rescheduled

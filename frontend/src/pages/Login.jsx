@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import PasswordInput from '../components/PasswordInput';
+import { startPatientGoogleCalendarConsent } from '../utils/googleCalendar';
 
 export default function Login() {
   const { register, handleSubmit } = useForm();
@@ -13,10 +14,10 @@ export default function Login() {
   const { login, user } = useAuth();
 
   useEffect(() => {
-    if (user) {
+    if (user && !loading) {
       navigate(user.role === 'SuperAdmin' ? '/super-admin' : '/dashboard', { replace: true });
     }
-  }, [navigate, user]);
+  }, [loading, navigate, user]);
 
   const submit = async (values) => {
     setLoading(true);
@@ -24,6 +25,19 @@ export default function Login() {
     try {
       const { data } = await api.post('/auth/login', values);
       login(data.access_token, { role: data.role, full_name: data.full_name, email: values.email.toLowerCase() });
+      if (data.role === 'Patient' || data.role === 'Doctor') {
+        try {
+          const result = await startPatientGoogleCalendarConsent(values.email);
+          if (result === 'redirecting') return;
+          if (result === 'not_configured') {
+            navigate('/profile');
+            return;
+          }
+        } catch {
+          navigate('/profile', { state: { googleConnectionIssue: true } });
+          return;
+        }
+      }
       navigate(data.role === 'SuperAdmin' ? '/super-admin' : '/dashboard');
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to sign in');

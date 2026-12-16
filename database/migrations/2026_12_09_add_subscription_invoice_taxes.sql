@@ -1,0 +1,4 @@
+ALTER TABLE stripe_payments
+  MODIFY COLUMN amount DECIMAL(12,3) NOT NULL,
+  MODIFY COLUMN refunded_amount DECIMAL(12,3) NOT NULL DEFAULT 0.000,
+  ADD COLUMN tax_amount DECIMAL(12,3) NULL AFTER amount;

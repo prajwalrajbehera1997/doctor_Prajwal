@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.database import get_db
 from app.models.models import Clinic, User
+from app.services.subscriptions import ensure_clinic_subscription
 
 security = HTTPBearer()
 
@@ -31,6 +32,9 @@ def get_current_user(
         clinic = db.get(Clinic, user.clinic_id) if user.clinic_id else None
         if not clinic or clinic.status != "Active":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Clinic access is inactive")
+        _, subscription_changed = ensure_clinic_subscription(db, clinic.id)
+        if subscription_changed:
+            db.commit()
     return user
 
 

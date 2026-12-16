@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.api.deps import require_roles
@@ -9,9 +10,13 @@ from app.core.identifiers import patient_code_for_id
 from app.core.patient_records import find_duplicate_patient
 from app.core.security import hash_password
 from app.database import get_db
-from app.models.models import Department, Doctor, Patient, Role, User
+from app.models.models import (
+    Department, Doctor, DoctorRegistrationRequest, Patient, Role, User,
+)
 from app.schemas.schemas import (
-    DepartmentCreate, DepartmentResponse, DepartmentUpdate, DoctorCreate, DoctorFeeUpdate,
+    DepartmentCreate, DepartmentResponse, DepartmentUpdate, DoctorCreate,
+    DoctorFeeUpdate, DoctorRegistrationDecision,
+    DoctorRegistrationRejection, DoctorRegistrationRequestResponse,
     DoctorResponse, DoctorUpdate, PatientAccountCreate, PatientResponse, PatientUpdate,
 )
 
@@ -309,6 +314,133 @@ def create_doctor(
         consultation_fee_currency=doctor.consultation_fee_currency,
         is_available=doctor.is_available, full_name=account.full_name, email=account.email,
     )
+
+
+@router.get(
+    "/doctor-registration-requests",
+    response_model=list[DoctorRegistrationRequestResponse],
+)
+def list_doctor_registration_requests(
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin")),
+):
+    return db.scalars(select(DoctorRegistrationRequest).where(
+        DoctorRegistrationRequest.clinic_id == user.clinic_id,
+        DoctorRegistrationRequest.status == "Pending",
+    ).order_by(DoctorRegistrationRequest.created_at)).all()
+
+
+@router.post(
+    "/doctor-registration-requests/{request_id}/approve",
+    response_model=DoctorResponse,
+)
+def approve_doctor_registration(
+    request_id: int,
+    payload: DoctorRegistrationDecision,
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin")),
+):
+    request = db.scalar(select(DoctorRegistrationRequest).where(
+        DoctorRegistrationRequest.id == request_id,
+        DoctorRegistrationRequest.clinic_id == user.clinic_id,
+    ).with_for_update())
+    if not request or request.status != "Pending":
+        raise HTTPException(404, "Pending doctor registration request not found")
+    if not request.password_hash:
+        raise HTTPException(409, "Doctor registration request is missing its password credential")
+    if db.scalar(select(User.id).where(func.lower(User.email) == request.email.lower())):
+        raise HTTPException(409, "This email is already attached to an account")
+    if db.scalar(select(Doctor.id).where(
+        Doctor.registration_number == request.registration_number,
+    )):
+        raise HTTPException(409, "Doctor registration number is already in use")
+    department = db.scalar(select(Department).where(
+        Department.id == payload.department_id,
+        Department.clinic_id == user.clinic_id,
+        Department.is_active.is_(True),
+    ))
+    if not department:
+        raise HTTPException(404, "Active department not found")
+    role = db.scalar(select(Role).where(Role.name == "Doctor"))
+    if not role:
+        raise HTTPException(500, "Doctor role is missing")
+
+    account = User(
+        role_id=role.id,
+        clinic_id=user.clinic_id,
+        email=request.email,
+        password_hash=request.password_hash,
+        full_name=request.full_name,
+        phone=request.phone,
+    )
+    doctor = Doctor(
+        clinic_id=user.clinic_id,
+        user=account,
+        department_id=department.id,
+        registration_number=request.registration_number,
+        specialization=request.specialization,
+        qualification=request.qualification,
+        address=request.address,
+        city=request.city,
+        state=request.state,
+        country=request.country,
+    )
+    db.add_all([account, doctor])
+    request.status = "Approved"
+    request.password_hash = None
+    request.reviewed_by = user.id
+    request.reviewed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Doctor account could not be created because the email or registration number is already in use")
+    db.refresh(doctor)
+    return DoctorResponse(
+        id=doctor.id,
+        department_id=doctor.department_id,
+        registration_number=doctor.registration_number,
+        gender=doctor.gender,
+        specialization=doctor.specialization,
+        qualification=doctor.qualification,
+        bio=doctor.bio,
+        address=doctor.address,
+        city=doctor.city,
+        state=doctor.state,
+        country=doctor.country,
+        phone=account.phone,
+        consultation_fee=float(doctor.consultation_fee),
+        consultation_fee_currency=doctor.consultation_fee_currency,
+        is_available=doctor.is_available,
+        full_name=account.full_name,
+        email=account.email,
+    )
+
+
+@router.post(
+    "/doctor-registration-requests/{request_id}/reject",
+    response_model=DoctorRegistrationRequestResponse,
+)
+def reject_doctor_registration(
+    request_id: int,
+    payload: DoctorRegistrationRejection,
+    db: Session = Depends(get_db),
+    user=Depends(require_roles("Admin")),
+):
+    request = db.scalar(select(DoctorRegistrationRequest).where(
+        DoctorRegistrationRequest.id == request_id,
+        DoctorRegistrationRequest.clinic_id == user.clinic_id,
+    ).with_for_update())
+    if not request or request.status != "Pending":
+        raise HTTPException(404, "Pending doctor registration request not found")
+    request.status = "Rejected"
+    request.rejection_reason = payload.reason.strip()
+    request.password_hash = None
+    request.reviewed_by = user.id
+    request.reviewed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    db.refresh(request)
+    return request
 
 
 @router.put("/doctors/{doctor_id}", response_model=DoctorResponse)

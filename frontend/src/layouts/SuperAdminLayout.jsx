@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  Activity, Bell, Building2, CalendarDays, ClipboardCheck, FileBarChart2,
+  Activity, Bell, Building2, CalendarDays, ClipboardCheck, CreditCard, FileBarChart2,
   LayoutDashboard, LogOut, Settings, Shield, Stethoscope, UserRound, Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -15,6 +15,7 @@ const links = [
   { to: '/super-admin/patients', label: 'Patients Overview', icon: UserRound },
   { to: '/super-admin/appointments', label: 'Appointments Overview', icon: CalendarDays },
   { to: '/super-admin/subscriptions', label: 'Subscriptions', icon: Shield },
+  { to: '/super-admin/payments', label: 'Payments', icon: CreditCard },
   { to: '/super-admin/reports', label: 'Reports & Analytics', icon: FileBarChart2 },
   { to: '/super-admin/notifications', label: 'Notifications', icon: Bell },
   { to: '/super-admin/audit-logs', label: 'Audit Logs', icon: Activity },

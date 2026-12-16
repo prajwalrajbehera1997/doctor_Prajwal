@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, LayoutDashboard, LogOut, Stethoscope, Users, Building2, UserRound, ChevronDown, Clock3 } from 'lucide-react';
+import { CalendarDays, LayoutDashboard, LogOut, Stethoscope, Users, Building2, UserRound, ChevronDown, Clock3, CreditCard } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function AppLayout() {
@@ -44,6 +44,7 @@ export default function AppLayout() {
   }
   if (user?.role === 'Admin') {
     links.push({ to: '/departments', label: 'Departments', icon: Building2 });
+    links.push({ to: '/subscription', label: 'Subscription', icon: CreditCard });
   }
 
   return (

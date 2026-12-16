@@ -3,5 +3,8 @@ from app.models.models import (
     DoctorBreak, DoctorBlockedDate, Appointment,
     AppointmentStatusHistory, Consultation, Prescription,
     PrescriptionItem, Notification, ClinicSetting, ClinicRegistrationRequest,
-    ClinicSubscription, AuditLog,
+    DoctorRegistrationRequest,
+    ClinicSubscription, SubscriptionPlan, StripePayment, StripePayout, AuditLog,
+    GoogleIntegration, GoogleOAuthState, GoogleAppointmentRecord, AppointmentReminder,
+    ClinicGoogleIntegration, ClinicGoogleAppointmentRecord,
 )

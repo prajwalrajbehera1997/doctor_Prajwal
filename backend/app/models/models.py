@@ -1,7 +1,7 @@
 from datetime import date, time, datetime
 from decimal import Decimal
 from sqlalchemy import (
-    Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric,
+    JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric,
     String, Text, Time, UniqueConstraint, func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -43,6 +43,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(150))
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    whatsapp_opt_in: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     activation_pending: Mapped[bool] = mapped_column(Boolean, default=False)
     role: Mapped["Role"] = relationship(back_populates="users")
@@ -77,6 +78,7 @@ class Patient(Base):
     full_name: Mapped[str] = mapped_column(String(150))
     phone: Mapped[str] = mapped_column(String(30))
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    user: Mapped["User | None"] = relationship()
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     gender: Mapped[str | None] = mapped_column(String(20), nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -275,14 +277,80 @@ class ClinicRegistrationRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
 
 
+class DoctorRegistrationRequest(Base):
+    __tablename__ = "doctor_registration_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id", ondelete="CASCADE"), index=True)
+    full_name: Mapped[str] = mapped_column(String(150))
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    phone: Mapped[str] = mapped_column(String(30))
+    registration_number: Mapped[str] = mapped_column(String(50))
+    specialization: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    qualification: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    city: Mapped[str] = mapped_column(String(100))
+    state: Mapped[str] = mapped_column(String(100))
+    country: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(20), default="Pending", index=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+
+class SubscriptionPlan(Base):
+    __tablename__ = "subscription_plans"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(30), unique=True)
+    description: Mapped[str] = mapped_column(String(500), default="")
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    billing_interval: Mapped[str] = mapped_column(String(10), default="month")
+    features: Mapped[list[str]] = mapped_column(JSON, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+
 class ClinicSubscription(Base):
     __tablename__ = "clinic_subscriptions"
     id: Mapped[int] = mapped_column(primary_key=True)
     clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), unique=True, index=True)
+    plan_id: Mapped[int | None] = mapped_column(ForeignKey("subscription_plans.id"), nullable=True)
     plan: Mapped[str] = mapped_column(String(30), default="Free")
     status: Mapped[str] = mapped_column(String(20), default="Active")
     start_date: Mapped[date] = mapped_column(Date)
     expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True)
+
+
+class StripePayment(Base):
+    __tablename__ = "stripe_payments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
+    stripe_invoice_id: Mapped[str] = mapped_column(String(255), unique=True)
+    stripe_payment_intent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    plan_name: Mapped[str] = mapped_column(String(30))
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 3))
+    tax_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 3), nullable=True)
+    refunded_amount: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=0)
+    currency: Mapped[str] = mapped_column(String(3))
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+
+class StripePayout(Base):
+    __tablename__ = "stripe_payouts"
+    __table_args__ = (UniqueConstraint("request_id", "currency"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    stripe_payout_id: Mapped[str] = mapped_column(String(255), unique=True)
+    request_id: Mapped[str] = mapped_column(String(36))
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(3))
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
 
 
 class AuditLog(Base):
@@ -295,3 +363,70 @@ class AuditLog(Base):
     details: Mapped[str | None] = mapped_column(Text, nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+
+class GoogleIntegration(Base):
+    __tablename__ = "google_integrations"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    google_email: Mapped[str] = mapped_column(String(255))
+    access_token_encrypted: Mapped[str] = mapped_column(Text)
+    refresh_token_encrypted: Mapped[str] = mapped_column(Text)
+    access_token_expires_at: Mapped[datetime] = mapped_column(DateTime)
+    spreadsheet_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    spreadsheet_initialized: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+
+class GoogleOAuthState(Base):
+    __tablename__ = "google_oauth_states"
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class GoogleAppointmentRecord(Base):
+    __tablename__ = "google_appointment_records"
+    __table_args__ = (UniqueConstraint("user_id", "appointment_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    appointment_id: Mapped[int] = mapped_column(ForeignKey("appointments.id", ondelete="CASCADE"), index=True)
+    spreadsheet_row: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    calendar_event_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class AppointmentReminder(Base):
+    __tablename__ = "appointment_reminders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    appointment_id: Mapped[int] = mapped_column(
+        ForeignKey("appointments.id", ondelete="CASCADE"), unique=True, index=True,
+    )
+    patient_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    doctor_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ClinicGoogleIntegration(Base):
+    __tablename__ = "clinic_google_integrations"
+    clinic_id: Mapped[int] = mapped_column(
+        ForeignKey("clinics.id", ondelete="CASCADE"), primary_key=True,
+    )
+    calendar_id: Mapped[str] = mapped_column(String(255))
+    spreadsheet_id: Mapped[str] = mapped_column(String(255))
+    spreadsheet_initialized: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.current_timestamp(),
+    )
+
+
+class ClinicGoogleAppointmentRecord(Base):
+    __tablename__ = "clinic_google_appointment_records"
+    __table_args__ = (UniqueConstraint("clinic_id", "appointment_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(
+        ForeignKey("clinics.id", ondelete="CASCADE"), index=True,
+    )
+    appointment_id: Mapped[int] = mapped_column(
+        ForeignKey("appointments.id", ondelete="CASCADE"), index=True,
+    )
+    spreadsheet_row: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    calendar_event_id: Mapped[str | None] = mapped_column(String(255), nullable=True)

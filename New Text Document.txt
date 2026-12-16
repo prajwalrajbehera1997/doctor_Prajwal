@@ -1,0 +1,5 @@
+Make the clinic management system add on that
+1.by book appointments send WhatsApp Messenge to user and doctor with details and the reminder
+2.add to google Calendar on user and doctor 
+3.add on Google sheet as well.(Maintainance).
+4.remainder whatsapp message before 1 hr to user and doctor.

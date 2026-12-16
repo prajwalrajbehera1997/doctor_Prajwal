@@ -17,8 +17,12 @@ from app.core.patient_records import find_duplicate_patient
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_db
 from app.api.deps import get_current_user
-from app.models.models import Clinic, ClinicRegistrationRequest, Doctor, PasswordResetToken, Patient, Role, User
+from app.models.models import (
+    Clinic, ClinicRegistrationRequest, Doctor, DoctorRegistrationRequest,
+    PasswordResetToken, Patient, Role, User,
+)
 from app.schemas.schemas import (
+    DoctorRegistrationRequestCreate, DoctorRegistrationRequestResponse,
     ForgotPasswordRequest, LoginRequest, ProfileResponse, ProfileUpdate,
     RegisterRequest, ResetPasswordRequest, TokenResponse, UserResponse,
 )
@@ -107,6 +111,64 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         clinic_id=user.clinic_id,
         phone=user.phone,
     )
+
+
+@router.post(
+    "/register-doctor",
+    response_model=DoctorRegistrationRequestResponse,
+    status_code=201,
+)
+def register_doctor(
+    payload: DoctorRegistrationRequestCreate,
+    db: Session = Depends(get_db),
+):
+    full_name = payload.full_name.strip()
+    email = str(payload.email).strip().lower()
+    phone = payload.phone.strip()
+    registration_number = payload.registration_number.strip()
+    clinic = db.get(Clinic, payload.clinic_id)
+    if not clinic or clinic.status != "Active":
+        raise HTTPException(404, "Active clinic not found")
+    if db.scalar(select(User.id).where(func.lower(User.email) == email)):
+        raise HTTPException(409, "Email is already registered")
+    if db.scalar(select(Doctor.id).where(
+        Doctor.registration_number == registration_number,
+    )):
+        raise HTTPException(409, "Doctor registration number is already registered")
+    if db.scalar(select(DoctorRegistrationRequest.id).where(
+        DoctorRegistrationRequest.clinic_id == clinic.id,
+        func.lower(DoctorRegistrationRequest.email) == email,
+        DoctorRegistrationRequest.status == "Pending",
+    )):
+        raise HTTPException(409, "A doctor registration request is already pending for this email")
+    if db.scalar(select(DoctorRegistrationRequest.id).where(
+        DoctorRegistrationRequest.registration_number == registration_number,
+        DoctorRegistrationRequest.status == "Pending",
+    )):
+        raise HTTPException(409, "A doctor registration request is already pending for this registration number")
+
+    request = DoctorRegistrationRequest(
+        clinic_id=clinic.id,
+        full_name=full_name,
+        email=email,
+        password_hash=hash_password(payload.password),
+        phone=phone,
+        registration_number=registration_number,
+        specialization=payload.specialization.strip() if payload.specialization else None,
+        qualification=payload.qualification.strip() if payload.qualification else None,
+        address=payload.address.strip() if payload.address else None,
+        city=payload.city.strip(),
+        state=payload.state.strip(),
+        country=payload.country.strip(),
+    )
+    db.add(request)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A doctor registration request with these details already exists")
+    db.refresh(request)
+    return request
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -233,6 +295,7 @@ def _profile_response(user: User, db: Session):
         role=user.role.name,
         clinic_id=user.clinic_id,
         phone=user.phone,
+        whatsapp_opt_in=user.whatsapp_opt_in,
         patient_id=patient.id if patient else None,
         patient_code=patient.patient_code if patient else None,
         patient_email=patient.email if patient else None,
@@ -275,6 +338,8 @@ def update_profile(
         raise HTTPException(403, "Only patients and doctors can update location fields")
     if "bio" in updates and user.role.name != "Doctor":
         raise HTTPException(403, "Only doctors can update their bio")
+    if "whatsapp_opt_in" in updates and user.role.name not in {"Patient", "Doctor"}:
+        raise HTTPException(403, "Only patients and doctors can update WhatsApp preferences")
     if "address" in updates and user.role.name not in {"Patient", "Doctor"}:
         raise HTTPException(403, "Only patients and doctors can update their address")
 
@@ -288,6 +353,10 @@ def update_profile(
             patient = db.scalar(select(Patient).where(Patient.user_id == user.id))
             if patient:
                 patient.phone = updates["phone"] or ""
+    if "whatsapp_opt_in" in updates:
+        if updates["whatsapp_opt_in"] is None:
+            raise HTTPException(422, "WhatsApp preference must be true or false")
+        user.whatsapp_opt_in = updates["whatsapp_opt_in"]
 
     if (
         supplied_patient_fields

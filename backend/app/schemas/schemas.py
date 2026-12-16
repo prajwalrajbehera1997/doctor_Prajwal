@@ -1,5 +1,7 @@
 from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -15,6 +17,54 @@ class RegisterRequest(BaseModel):
     phone: str = Field(min_length=1, max_length=30)
     country: str = Field(min_length=1, max_length=100)
     clinic_id: int | None = Field(default=None, gt=0)
+
+
+class DoctorRegistrationRequestCreate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=72)
+    phone: str = Field(min_length=1, max_length=30)
+    country: str = Field(min_length=1, max_length=100)
+    clinic_id: int = Field(gt=0)
+    registration_number: str = Field(min_length=1, max_length=50)
+    specialization: str | None = Field(default=None, max_length=100)
+    qualification: str | None = Field(default=None, max_length=255)
+    address: str | None = None
+    city: str = Field(min_length=1, max_length=100)
+    state: str = Field(min_length=1, max_length=100)
+
+
+class DoctorRegistrationDecision(BaseModel):
+    department_id: int = Field(gt=0)
+
+
+class DoctorRegistrationRejection(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class DoctorRegistrationRequestResponse(BaseModel):
+    id: int
+    clinic_id: int
+    full_name: str
+    email: str
+    phone: str
+    registration_number: str
+    specialization: str | None
+    qualification: str | None
+    address: str | None
+    city: str
+    state: str
+    country: str
+    status: str
+    rejection_reason: str | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ClinicGoogleConfigurationUpdate(BaseModel):
+    calendar_id: str = Field(min_length=1, max_length=255)
+    spreadsheet_id: str = Field(min_length=1, max_length=255)
 
 
 class ClinicCreate(BaseModel):
@@ -65,10 +115,43 @@ class ClinicRejection(BaseModel):
 
 
 class ClinicSubscriptionUpdate(BaseModel):
-    plan: Literal["Free", "Basic", "Professional", "Enterprise"]
-    status: Literal["Active", "Inactive", "Expired", "Suspended"]
+    plan: str = Field(min_length=1, max_length=30)
+    status: Literal["Active", "Inactive", "Expired", "Past due", "Suspended"]
     start_date: date
     expiry_date: date | None = None
+
+
+class SubscriptionPlanCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=30, pattern=r"^\S(?:.*\S)?$")
+    description: str = Field(default="", max_length=500)
+    price: Decimal = Field(ge=0, max_digits=10, decimal_places=2)
+    currency: str = Field(default="INR", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    billing_interval: Literal["month", "year"] = "month"
+    features: list[str] = Field(default_factory=list, max_length=12)
+
+
+class SubscriptionPlanUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=30, pattern=r"^\S(?:.*\S)?$")
+    description: str | None = Field(default=None, max_length=500)
+    price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
+    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    billing_interval: Literal["month", "year"] | None = None
+    features: list[str] | None = Field(default=None, max_length=12)
+    is_active: bool | None = None
+
+
+class SubscriptionCheckoutRequest(BaseModel):
+    plan_id: int = Field(gt=0)
+    preferred_currency: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=3,
+        pattern=r"^[A-Za-z]{3}$",
+    )
+
+
+class StripePayoutRequest(BaseModel):
+    request_id: UUID
 
 
 class ClinicRegistrationRequestResponse(BaseModel):
@@ -129,6 +212,7 @@ class ProfileResponse(BaseModel):
     role: str
     clinic_id: int | None = None
     phone: str | None = None
+    whatsapp_opt_in: bool = False
     patient_id: int | None = None
     patient_code: str | None = None
     patient_email: str | None = None
@@ -151,6 +235,7 @@ class ProfileResponse(BaseModel):
 class ProfileUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=150)
     phone: str | None = Field(default=None, max_length=30)
+    whatsapp_opt_in: bool | None = None
     bio: str | None = Field(default=None, max_length=5000)
     date_of_birth: date | None = None
     gender: str | None = Field(default=None, max_length=20)

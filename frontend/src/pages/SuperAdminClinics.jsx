@@ -42,6 +42,11 @@ export default function SuperAdminClinics() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [details, setDetails] = useState(null);
+  const [accountFormType, setAccountFormType] = useState('');
+  const [accountDepartments, setAccountDepartments] = useState([]);
+  const [accountCountry, setAccountCountry] = useState('');
+  const [accountPhone, setAccountPhone] = useState('');
+  const [savingAccount, setSavingAccount] = useState(false);
   const [logoPreview, setLogoPreview] = useState('');
   const [registrationNumber, setRegistrationNumber] = useState('');
   const [formCountry, setFormCountry] = useState('');
@@ -146,6 +151,59 @@ export default function SuperAdminClinics() {
       setDetails(data);
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not load clinic details.');
+    }
+  };
+
+  const openAccountForm = async (type) => {
+    setError('');
+    setAccountFormType(type);
+    setAccountCountry(details?.country || '');
+    setAccountPhone('');
+    if (type === 'Doctor' && details?.id) {
+      try {
+        const { data } = await api.get(`/super-admin/clinics/${details.id}/departments`);
+        setAccountDepartments(data);
+      } catch (err) {
+        setError(err.response?.data?.detail || 'Could not load clinic departments.');
+        setAccountFormType('');
+      }
+    }
+  };
+
+  const createClinicAccount = async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const values = Object.fromEntries(formData.entries());
+    const endpoint = accountFormType === 'Doctor' ? 'doctors' : 'patients';
+    const payload = {
+      ...values,
+      country: accountCountry,
+      phone: accountPhone || null,
+    };
+    if (accountFormType === 'Doctor') {
+      payload.department_id = Number(values.department_id);
+      payload.consultation_fee = Number(values.consultation_fee || 0);
+      payload.consultation_fee_currency = values.consultation_fee_currency;
+      payload.gender = values.gender || null;
+      payload.specialization = values.specialization || null;
+      payload.qualification = values.qualification || null;
+      payload.address = values.address || null;
+    } else {
+      payload.date_of_birth = values.date_of_birth || null;
+      payload.gender = values.gender || null;
+      payload.address = values.address || null;
+    }
+    setSavingAccount(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.post(`/super-admin/clinics/${details.id}/${endpoint}`, payload);
+      setNotice(`${accountFormType} account and profile created for ${details.name}.`);
+      setAccountFormType('');
+    } catch (err) {
+      setError(err.response?.data?.detail || `Could not create ${accountFormType.toLowerCase()} account.`);
+    } finally {
+      setSavingAccount(false);
     }
   };
 
@@ -322,7 +380,7 @@ export default function SuperAdminClinics() {
         </div>
       )}
 
-      {details && (
+      {details && !accountFormType && (
         <div className="super-admin-modal-backdrop" role="presentation">
           <section className="super-admin-modal panel">
             <div className="panel-heading super-admin-modal-heading">
@@ -343,7 +401,61 @@ export default function SuperAdminClinics() {
                 ['Appointments', details.statistics?.appointments],
               ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || '—'}</dd></div>)}
             </dl>
+            <div className="form-actions">
+              <button className="secondary-btn" type="button" disabled={details.status !== 'Active'} onClick={() => openAccountForm('Patient')}>Create patient account</button>
+              <button className="secondary-btn" type="button" disabled={details.status !== 'Active'} onClick={() => openAccountForm('Doctor')}>Create doctor account</button>
+            </div>
           </section>
+        </div>
+      )}
+      {details && accountFormType && (
+        <div className="super-admin-modal-backdrop" role="presentation">
+          <form className="super-admin-modal panel" onSubmit={createClinicAccount}>
+            <div className="panel-heading super-admin-modal-heading">
+              <h2>Create {accountFormType.toLowerCase()} account for {details.name}</h2>
+              <button type="button" className="secondary-btn compact" disabled={savingAccount} onClick={() => setAccountFormType('')}>Close</button>
+            </div>
+            <div className="super-admin-form-grid">
+              <label>Full name<input name="full_name" required minLength="2" maxLength="150" /></label>
+              <label>Email address<input name="email" type="email" required /></label>
+              <label>Initial password<input name="password" type="password" required minLength="8" maxLength="72" autoComplete="new-password" /></label>
+              <InternationalPhoneInput
+                name="phone"
+                country={accountCountry}
+                phone={accountPhone}
+                required={accountFormType === 'Patient'}
+                onChange={setAccountPhone}
+              />
+              {accountFormType === 'Doctor' && (
+                <>
+                  <label>Department<select name="department_id" required defaultValue=""><option value="" disabled>Select a department</option>{accountDepartments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label>
+                  <label>Registration number<input name="registration_number" required maxLength="50" /></label>
+                  <label>Specialization<input name="specialization" maxLength="100" /></label>
+                  <label>Qualification<input name="qualification" maxLength="255" /></label>
+                  <label>Consultation fee<input name="consultation_fee" type="number" min="0" step="0.01" defaultValue="0" required /></label>
+                  <label>Fee currency<select name="consultation_fee_currency" defaultValue="INR">{['INR', 'USD', 'EUR', 'GBP', 'CAD', 'AUD'].map((currency) => <option key={currency}>{currency}</option>)}</select></label>
+                  <label>City<input name="city" required maxLength="100" /></label>
+                  <label>State or province<input name="state" required maxLength="100" /></label>
+                  <label>Country<input value={accountCountry} onChange={(event) => setAccountCountry(event.target.value)} required maxLength="100" /></label>
+                  <label className="form-grid-wide">Practice address<textarea name="address" /></label>
+                </>
+              )}
+              {accountFormType === 'Patient' && (
+                <>
+                  <label>Date of birth<input name="date_of_birth" type="date" /></label>
+                  <label>Gender<select name="gender" defaultValue=""><option value="">Not specified</option><option>Female</option><option>Male</option><option>Other</option></select></label>
+                  <label>Country<input value={accountCountry} onChange={(event) => setAccountCountry(event.target.value)} required maxLength="100" /></label>
+                  <label className="form-grid-wide">Address<textarea name="address" /></label>
+                </>
+              )}
+            </div>
+            <div className="form-actions">
+              <button className="secondary-btn" type="button" disabled={savingAccount} onClick={() => setAccountFormType('')}>Cancel</button>
+              <button className="primary-btn" type="submit" disabled={savingAccount || (accountFormType === 'Doctor' && accountDepartments.length === 0)}>
+                {savingAccount ? 'Creating...' : `Create ${accountFormType.toLowerCase()} account`}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </>

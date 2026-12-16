@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Camera, ImagePlus } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -26,14 +27,32 @@ export default function Profile() {
   const [savingRegional, setSavingRegional] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [clinicGoogleStatus, setClinicGoogleStatus] = useState(null);
+  const [clinicGoogleError, setClinicGoogleError] = useState('');
+  const [clinicGoogleBusy, setClinicGoogleBusy] = useState(false);
+  const [whatsappStatus, setWhatsappStatus] = useState(null);
+  const [whatsappStatusError, setWhatsappStatusError] = useState('');
+  const [googleStatus, setGoogleStatus] = useState(null);
+  const [googleError, setGoogleError] = useState('');
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [calendarId, setCalendarId] = useState('');
+  const [spreadsheetId, setSpreadsheetId] = useState('');
   const [phoneCountry, setPhoneCountryValue] = useState('');
   const [regional, setRegional] = useState(preferences);
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const photoInput = useRef(null);
   const { register, handleSubmit, reset, setValue, watch } = useForm();
   const profileCountry = watch('country') || phoneCountry;
   const profilePhone = watch('phone') || '';
 
   useEffect(() => setRegional(preferences), [preferences]);
+
+  useEffect(() => {
+    if (location.state?.googleConnectionIssue) {
+      setGoogleError('We could not start Google Calendar consent automatically. You can try connecting from this page.');
+    }
+  }, [location.state]);
 
   useEffect(() => {
     if (
@@ -73,6 +92,60 @@ export default function Profile() {
     return () => { active = false; };
   }, [reset]);
 
+  useEffect(() => {
+    if (!profile?.clinic_id) return;
+    let active = true;
+    api.get('/clinic-google/status')
+      .then(({ data }) => {
+        if (active) {
+          setClinicGoogleStatus(data);
+          setCalendarId(data.calendar_id || '');
+          setSpreadsheetId(data.spreadsheet_id || '');
+        }
+      })
+      .catch((err) => {
+        if (active) setClinicGoogleError(err.response?.data?.detail || 'Could not load clinic Google settings');
+      });
+    return () => { active = false; };
+  }, [profile?.clinic_id]);
+
+  useEffect(() => {
+    if (!['Patient', 'Doctor'].includes(profile?.role)) return;
+    let active = true;
+    api.get('/google/status')
+      .then(({ data }) => {
+        if (active) setGoogleStatus(data);
+      })
+      .catch((err) => {
+        if (active) setGoogleError(err.response?.data?.detail || 'Could not load Google account status');
+      });
+    return () => { active = false; };
+  }, [profile?.role]);
+
+  useEffect(() => {
+    const result = searchParams.get('google');
+    if (!result) return;
+    setSuccess(result === 'connected'
+      ? 'Your Google account has been connected.'
+      : 'Google account connection was not completed.');
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('google');
+    setSearchParams(nextParams, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (profile?.role !== 'Admin') return;
+    let active = true;
+    api.get('/automation/status')
+      .then(({ data }) => {
+        if (active) setWhatsappStatus(data);
+      })
+      .catch((err) => {
+        if (active) setWhatsappStatusError(err.response?.data?.detail || 'Could not load WhatsApp setup status');
+      });
+    return () => { active = false; };
+  }, [profile?.role]);
+
   const save = async (values) => {
     setSaving(true);
     setError('');
@@ -81,6 +154,9 @@ export default function Profile() {
       full_name: values.full_name,
       phone: values.phone || null,
     };
+    if (['Patient', 'Doctor'].includes(profile.role)) {
+      updates.whatsapp_opt_in = Boolean(values.whatsapp_opt_in);
+    }
     if (profile.role === 'Patient') {
       updates.date_of_birth = values.date_of_birth || null;
       updates.gender = values.gender || null;
@@ -160,6 +236,55 @@ export default function Profile() {
       setError(err.response?.data?.detail || 'Could not save your regional preferences.');
     } finally {
       setSavingRegional(false);
+    }
+  };
+
+  const saveClinicGoogleConfiguration = async (event) => {
+    event.preventDefault();
+    setClinicGoogleBusy(true);
+    setClinicGoogleError('');
+    try {
+      const { data } = await api.put('/clinic-google/config', {
+        calendar_id: calendarId.trim(),
+        spreadsheet_id: spreadsheetId.trim(),
+      });
+      setClinicGoogleStatus(data);
+      setSuccess('Shared clinic Google integration settings saved.');
+    } catch (err) {
+      setClinicGoogleError(err.response?.data?.detail || 'Could not save clinic Google settings');
+    } finally {
+      setClinicGoogleBusy(false);
+    }
+  };
+
+  const connectGoogleAccount = async () => {
+    setGoogleBusy(true);
+    setGoogleError('');
+    try {
+      const { data } = await api.post('/google/connect');
+      window.location.assign(data.authorization_url);
+    } catch (err) {
+      setGoogleError(err.response?.data?.detail || 'Could not start Google account connection');
+      setGoogleBusy(false);
+    }
+  };
+
+  const disconnectGoogleAccount = async () => {
+    setGoogleBusy(true);
+    setGoogleError('');
+    try {
+      await api.delete('/google/disconnect');
+      setGoogleStatus((current) => ({
+        ...current,
+        linked: false,
+        google_email: null,
+        spreadsheet_url: null,
+      }));
+      setSuccess('Your Google account has been disconnected.');
+    } catch (err) {
+      setGoogleError(err.response?.data?.detail || 'Could not disconnect your Google account');
+    } finally {
+      setGoogleBusy(false);
     }
   };
 
@@ -275,6 +400,12 @@ export default function Profile() {
                 <div className="form-grid">
                   <label>Full name<input required minLength={2} {...register('full_name')} /></label>
                   <label>Email address<input value={profile.email} readOnly /></label>
+                  {['Patient', 'Doctor'].includes(profile.role) && (
+                    <label className="span-2 whatsapp-opt-in">
+                      <input type="checkbox" {...register('whatsapp_opt_in')} />
+                      <span>Receive appointment updates and one-hour reminders on WhatsApp</span>
+                    </label>
+                  )}
                   {profile.role === 'Patient' && (
                     <label>Gender
                       <select {...register('gender')}>
@@ -386,6 +517,118 @@ export default function Profile() {
                 </div>
               </div>
             </form>
+            {profile.clinic_id && (
+              <>
+              {profile.role === 'Admin' && (
+                <section className="panel">
+                  <div className="panel-heading">
+                    <h2>WhatsApp appointment messages</h2>
+                    <p>These server settings control booking notices, confirmations, cancellations, appointment updates, and one-hour reminders.</p>
+                  </div>
+                  <div className="profile-form-content">
+                    {whatsappStatusError && <div className="alert error">{whatsappStatusError}</div>}
+                    {whatsappStatus?.reminders_ready && whatsappStatus?.booking_messages_ready && whatsappStatus?.cancellations_ready && whatsappStatus?.updates_ready ? (
+                      <p className="alert success">WhatsApp credentials and all message templates are configured. Patients and doctors must still opt in on their profiles.</p>
+                    ) : (
+                      <div className="alert error">
+                        WhatsApp is not fully configured on this backend server. Add the missing settings to its environment, then restart the backend.
+                        {whatsappStatus?.missing_configuration?.length > 0 && (
+                          <ul>{whatsappStatus.missing_configuration.map((setting) => <li key={setting}><code>{setting}</code></li>)}</ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+              <section className="panel">
+                <div className="panel-heading">
+                  <h2>Shared clinic Google calendar and records</h2>
+                  <p>Appointments sync to the clinic's shared Google Calendar and Sheet. Patients and doctors can also connect their own calendars below.</p>
+                </div>
+                <div className="profile-form-content">
+                  {clinicGoogleError && <div className="alert error">{clinicGoogleError}</div>}
+                  {clinicGoogleStatus?.configured ? (
+                    <>
+                      <p>Shared service account: <strong>{clinicGoogleStatus.service_account_email}</strong></p>
+                      <p className="regional-hint">Pending appointments are tentative; confirmed appointments are confirmed. Cancelled appointments are removed from the shared Calendar.</p>
+                      <a className="secondary-btn" href={clinicGoogleStatus.spreadsheet_url} target="_blank" rel="noreferrer">Open clinic Google Sheet</a>
+                    </>
+                  ) : (
+                    <p className="regional-hint">
+                      Shared Google sync is not configured yet. A clinic Admin can add the Calendar and Sheet IDs after the service account is set up on the backend.
+                    </p>
+                  )}
+                  {profile.role === 'Admin' && (
+                    <form className="form-grid" onSubmit={saveClinicGoogleConfiguration}>
+                      <label className="span-2">Google Calendar ID
+                        <input required value={calendarId} onChange={(event) => setCalendarId(event.target.value)} />
+                      </label>
+                      <label className="span-2">Google Spreadsheet ID
+                        <input required value={spreadsheetId} onChange={(event) => setSpreadsheetId(event.target.value)} />
+                      </label>
+                      <p className="regional-hint span-2">
+                        Share both Google resources with the service-account email above and grant edit access. The service-account key stays on the backend.
+                      </p>
+                      <div className="form-actions span-2">
+                        <button className="primary-btn" disabled={clinicGoogleBusy || !clinicGoogleStatus?.service_account_configured}>
+                          {clinicGoogleBusy ? 'Saving...' : 'Save shared Google settings'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </section>
+              {['Patient', 'Doctor'].includes(profile.role) && (
+                <section className="panel">
+                  <div className="panel-heading">
+                    <h2>My Google Calendar</h2>
+                    <p>Connect your Google account to add your appointments to your personal Calendar. Your clinic's shared Sheet remains managed by the clinic.</p>
+                  </div>
+                  <div className="profile-form-content">
+                    {googleError && <div className="alert error">{googleError}</div>}
+                    {googleStatus?.linked ? (
+                      <>
+                        <p>Connected account: <strong>{googleStatus.google_email}</strong></p>
+                        <div className="form-actions">
+                          <button
+                            className="secondary-btn"
+                            type="button"
+                            disabled={googleBusy}
+                            onClick={disconnectGoogleAccount}
+                          >
+                            {googleBusy ? 'Disconnecting...' : 'Disconnect Google'}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        {googleStatus?.configured ? (
+                          <p className="regional-hint">Connect your Google account to sync your appointments to your calendar.</p>
+                        ) : (
+                          <div className="alert error">
+                            Google account linking is not configured on the backend.
+                            {googleStatus?.missing_configuration?.length > 0 && (
+                              <ul>{googleStatus.missing_configuration.map((setting) => <li key={setting}><code>{setting}</code></li>)}</ul>
+                            )}
+                          </div>
+                        )}
+                        <div className="form-actions">
+                          <button
+                            className="primary-btn"
+                            type="button"
+                            disabled={googleBusy || !googleStatus?.configured}
+                            onClick={connectGoogleAccount}
+                          >
+                            {googleBusy ? 'Connecting...' : 'Connect Google Calendar'}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </section>
+              )}
+              </>
+            )}
           </div>
         </div>
       )}

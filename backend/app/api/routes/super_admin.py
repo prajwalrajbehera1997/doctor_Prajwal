@@ -5,9 +5,11 @@ import secrets
 import smtplib
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
+import stripe
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import delete, func, or_, select, update
@@ -18,18 +20,35 @@ from app.api.deps import get_current_user, require_roles
 from app.api.routes.auth import _send_reset_email
 from app.core.config import settings
 from app.core.email import send_email
+from app.core.identifiers import patient_code_for_id
+from app.core.patient_records import find_duplicate_patient
 from app.core.security import hash_password
 from app.database import get_db
 from app.models.models import (
     Appointment, AppointmentStatusHistory, AuditLog, Clinic, ClinicRegistrationRequest,
     ClinicSubscription, Consultation, Department, Doctor, DoctorBlockedDate, DoctorBreak,
     DoctorSchedule, Notification, PasswordResetToken, Patient, PatientMedicalHistory,
-    Prescription, PrescriptionItem, Role, User,
+    Prescription, PrescriptionItem, Role, StripePayment, StripePayout, SubscriptionPlan, User,
 )
 from app.schemas.schemas import (
     ClinicCreate, ClinicRejection, ClinicRegistrationRequestCreate,
     ClinicRegistrationRequestResponse, ClinicStatusUpdate, ClinicSubscriptionUpdate,
-    ClinicUpdate, UserStatusUpdate,
+    ClinicUpdate, DoctorCreate, DoctorResponse, PatientAccountCreate,
+    PatientResponse, StripePayoutRequest, SubscriptionPlanCreate,
+    SubscriptionPlanUpdate, UserStatusUpdate,
+)
+from app.services.subscriptions import (
+    add_no_charge_activation_invoice,
+    amount_from_minor_units,
+    calculate_subscription_tax,
+    CountryCurrencyError,
+    convert_plan_price,
+    ExchangeRateError,
+    ensure_clinic_subscription,
+    ensure_free_plan,
+    invoice_amount_breakdown,
+    invoice_number_for,
+    StripeTaxCalculationError,
 )
 
 logger = logging.getLogger(__name__)
@@ -117,6 +136,26 @@ def _audit(
         entity_id=str(entity_id),
         details=details,
     ))
+
+
+def _localized_plan_price(
+    plan: SubscriptionPlan,
+    country: str | None,
+    preferred_currency: str | None = None,
+) -> tuple[Decimal, str]:
+    try:
+        amount, currency, _, _ = convert_plan_price(
+            plan.price,
+            plan.currency,
+            country,
+            preferred_currency,
+        )
+        return amount, currency
+    except CountryCurrencyError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ExchangeRateError as exc:
+        logger.exception("Could not localize subscription plan %s", plan.name)
+        raise HTTPException(503, "Local subscription prices are temporarily unavailable.") from exc
 
 
 def _issue_activation_token(db: Session, user: User) -> str:
@@ -408,12 +447,7 @@ def create_clinic(
         db.flush()
         clinic.registration_number = _next_clinic_registration_number(db, clinic.clinic_type)
         _, token = _make_clinic_admin(db, clinic, admin_name, admin_email, admin_phone)
-        db.add(ClinicSubscription(
-            clinic_id=clinic.id,
-            plan="Free",
-            status="Active",
-            start_date=date.today(),
-        ))
+        ensure_clinic_subscription(db, clinic.id)
         _audit(db, user, "clinic.created", "clinic", clinic.id, f"Created {clinic.name}")
         db.commit()
         db.refresh(clinic)
@@ -500,6 +534,152 @@ def update_clinic(
         raise HTTPException(409, "Clinic information conflicts with an existing record")
     db.refresh(clinic)
     return _clinic_payload(db, clinic)
+
+
+@router.get("/clinics/{clinic_id}/departments")
+def list_clinic_departments(clinic_id: int, db: Session = Depends(get_db)):
+    clinic = db.get(Clinic, clinic_id)
+    if not clinic:
+        raise HTTPException(404, "Clinic not found")
+    return db.scalars(select(Department).where(
+        Department.clinic_id == clinic_id,
+        Department.is_active.is_(True),
+    ).order_by(Department.name)).all()
+
+
+@router.post("/clinics/{clinic_id}/patients", response_model=PatientResponse, status_code=201)
+def create_clinic_patient(
+    clinic_id: int,
+    payload: PatientAccountCreate,
+    db: Session = Depends(get_db),
+):
+    clinic = db.get(Clinic, clinic_id)
+    if not clinic or clinic.status != "Active":
+        raise HTTPException(404, "Active clinic not found")
+    full_name = payload.full_name.strip()
+    phone = payload.phone.strip()
+    email = str(payload.email).strip().lower()
+    if db.scalar(select(User.id).where(func.lower(User.email) == email)):
+        raise HTTPException(409, "An account with this email already exists")
+    if find_duplicate_patient(
+        db,
+        full_name=full_name,
+        phone=phone,
+        email=email,
+        clinic_id=clinic_id,
+    ):
+        raise HTTPException(409, "A patient with this email or matching name and phone already exists")
+    role = db.scalar(select(Role).where(Role.name == "Patient"))
+    if not role:
+        raise HTTPException(500, "Patient role is missing")
+    account = User(
+        role_id=role.id,
+        clinic_id=clinic_id,
+        email=email,
+        password_hash=hash_password(payload.password),
+        full_name=full_name,
+        phone=phone,
+    )
+    db.add(account)
+    try:
+        db.flush()
+        patient_values = payload.model_dump(exclude={"password"})
+        patient_values.update({"email": email, "full_name": full_name, "phone": phone})
+        patient = Patient(
+            clinic_id=clinic_id,
+            patient_code=f"TMP-{uuid.uuid4().hex[:16]}",
+            user_id=account.id,
+            **patient_values,
+        )
+        db.add(patient)
+        db.flush()
+        patient.patient_code = patient_code_for_id(patient.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A patient account with these details already exists")
+    db.refresh(patient)
+    return patient
+
+
+@router.post("/clinics/{clinic_id}/doctors", response_model=DoctorResponse, status_code=201)
+def create_clinic_doctor(
+    clinic_id: int,
+    payload: DoctorCreate,
+    db: Session = Depends(get_db),
+):
+    clinic = db.get(Clinic, clinic_id)
+    if not clinic or clinic.status != "Active":
+        raise HTTPException(404, "Active clinic not found")
+    email = str(payload.email).strip().lower()
+    if db.scalar(select(User.id).where(func.lower(User.email) == email)):
+        raise HTTPException(409, "Doctor email already exists")
+    if db.scalar(select(Doctor.id).where(Doctor.registration_number == payload.registration_number)):
+        raise HTTPException(409, "Doctor registration number already exists")
+    department = db.scalar(select(Department).where(
+        Department.id == payload.department_id,
+        Department.clinic_id == clinic_id,
+        Department.is_active.is_(True),
+    ))
+    if not department:
+        raise HTTPException(404, "Active department not found")
+    location = {
+        field: getattr(payload, field).strip()
+        for field in ("city", "state", "country")
+    }
+    if not all(location.values()):
+        raise HTTPException(422, "Doctor city, state, and country are required")
+    role = db.scalar(select(Role).where(Role.name == "Doctor"))
+    if not role:
+        raise HTTPException(500, "Doctor role is missing")
+    account = User(
+        role_id=role.id,
+        clinic_id=clinic_id,
+        email=email,
+        password_hash=hash_password(payload.password),
+        full_name=payload.full_name.strip(),
+        phone=payload.phone.strip() if payload.phone else None,
+    )
+    doctor = Doctor(
+        clinic_id=clinic_id,
+        user=account,
+        department_id=department.id,
+        registration_number=payload.registration_number.strip(),
+        gender=payload.gender,
+        specialization=payload.specialization,
+        qualification=payload.qualification,
+        bio=payload.bio.strip() if payload.bio else None,
+        address=payload.address.strip() if payload.address else None,
+        consultation_fee=payload.consultation_fee,
+        consultation_fee_currency=payload.consultation_fee_currency,
+        **location,
+    )
+    db.add(doctor)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Doctor account could not be created because the email or registration number is already in use")
+    db.refresh(doctor)
+    return DoctorResponse(
+        id=doctor.id,
+        department_id=doctor.department_id,
+        registration_number=doctor.registration_number,
+        gender=doctor.gender,
+        specialization=doctor.specialization,
+        qualification=doctor.qualification,
+        bio=doctor.bio,
+        address=doctor.address,
+        city=doctor.city,
+        state=doctor.state,
+        country=doctor.country,
+        phone=account.phone,
+        consultation_fee=float(doctor.consultation_fee),
+        consultation_fee_currency=doctor.consultation_fee_currency,
+        is_available=doctor.is_available,
+        full_name=account.full_name,
+        email=account.email,
+    )
 
 
 @router.patch("/clinics/{clinic_id}/status")
@@ -683,12 +863,7 @@ def approve_clinic_request(
                 request.administrator_email,
                 request.administrator_phone,
             )
-        db.add(ClinicSubscription(
-            clinic_id=clinic.id,
-            plan="Free",
-            status="Active",
-            start_date=date.today(),
-        ))
+        ensure_clinic_subscription(db, clinic.id)
         request.status = "Approved"
         request.reviewed_by = user.id
         request.reviewed_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -828,6 +1003,12 @@ def clinic_overviews(db: Session = Depends(get_db)):
 
 @router.get("/subscriptions")
 def list_subscriptions(db: Session = Depends(get_db)):
+    changed = False
+    for clinic_id in db.scalars(select(Clinic.id)).all():
+        _, subscription_changed = ensure_clinic_subscription(db, clinic_id)
+        changed = changed or subscription_changed
+    if changed:
+        db.commit()
     rows = db.execute(
         select(ClinicSubscription, Clinic)
         .join(Clinic, ClinicSubscription.clinic_id == Clinic.id)
@@ -838,6 +1019,7 @@ def list_subscriptions(db: Session = Depends(get_db)):
             "id": subscription.id,
             "clinic_id": clinic.id,
             "clinic_name": clinic.name,
+            "clinic_type": clinic.clinic_type,
             "plan": subscription.plan,
             "status": subscription.status,
             "start_date": subscription.start_date,
@@ -859,15 +1041,42 @@ def update_subscription(
         raise HTTPException(404, "Clinic not found")
     if payload.expiry_date and payload.expiry_date < payload.start_date:
         raise HTTPException(422, "Expiry date cannot be before the subscription start date")
+    plan = db.scalar(select(SubscriptionPlan).where(SubscriptionPlan.name == payload.plan))
+    if not plan:
+        raise HTTPException(422, "Choose a plan that exists in the plan structure")
     subscription = db.scalar(select(ClinicSubscription).where(
         ClinicSubscription.clinic_id == clinic_id,
     ))
+    previous_plan = subscription.plan if subscription else None
+    if not plan.is_active and (
+        not subscription or subscription.plan_id != plan.id
+    ):
+        raise HTTPException(422, "Inactive plans cannot be assigned to a clinic")
     if not subscription:
         subscription = ClinicSubscription(clinic_id=clinic_id, **payload.model_dump())
         db.add(subscription)
     else:
         for field, value in payload.model_dump().items():
             setattr(subscription, field, value)
+    subscription.plan_id = plan.id
+    if plan.price > 0 and previous_plan != plan.name:
+        amount, currency = _localized_plan_price(plan, clinic.country)
+        try:
+            tax_amount = calculate_subscription_tax(amount, currency, clinic)
+        except CountryCurrencyError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except StripeTaxCalculationError as exc:
+            logger.exception("Could not calculate subscription tax for clinic %s", clinic.id)
+            raise HTTPException(503, str(exc)) from exc
+        add_no_charge_activation_invoice(
+            db,
+            clinic.id,
+            plan,
+            "Manual",
+            amount,
+            currency,
+            tax_amount,
+        )
     _audit(db, user, "subscription.updated", "clinic", clinic_id, f"{payload.plan}/{payload.status}")
     db.commit()
     db.refresh(subscription)
@@ -880,6 +1089,363 @@ def update_subscription(
         "start_date": subscription.start_date,
         "expiry_date": subscription.expiry_date,
     }
+
+
+def _subscription_plan_payload(plan: SubscriptionPlan) -> dict:
+    return {
+        "id": plan.id,
+        "name": plan.name,
+        "description": plan.description,
+        "price": plan.price,
+        "currency": plan.currency,
+        "billing_interval": plan.billing_interval,
+        "features": plan.features or [],
+        "is_active": plan.is_active,
+        "created_at": plan.created_at,
+    }
+
+
+@router.get("/subscription-plans")
+def list_subscription_plans(
+    currency: str | None = Query(default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$"),
+    db: Session = Depends(get_db),
+):
+    ensure_free_plan(db)
+    db.commit()
+    plans = db.scalars(
+        select(SubscriptionPlan).order_by(SubscriptionPlan.price, SubscriptionPlan.name)
+    ).all()
+    payloads = [_subscription_plan_payload(item) for item in plans]
+    if currency:
+        for plan, payload in zip(plans, payloads):
+            amount, localized_currency = _localized_plan_price(
+                plan,
+                None,
+                currency,
+            )
+            payload["local_price"] = amount
+            payload["local_currency"] = localized_currency
+    return payloads
+
+
+@router.post("/subscription-plans", status_code=201)
+def create_subscription_plan(
+    payload: SubscriptionPlanCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if payload.name.casefold() != "free" and payload.price <= 0:
+        raise HTTPException(422, "Paid plan prices must be greater than zero")
+    if db.scalar(select(SubscriptionPlan.id).where(
+        func.lower(SubscriptionPlan.name) == payload.name.lower(),
+    )):
+        raise HTTPException(409, "A plan with this name already exists")
+    plan = SubscriptionPlan(**payload.model_dump())
+    db.add(plan)
+    try:
+        db.flush()
+        _audit(db, user, "subscription_plan.created", "subscription_plan", plan.id, plan.name)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A plan with this name already exists")
+    db.refresh(plan)
+    return _subscription_plan_payload(plan)
+
+
+@router.patch("/subscription-plans/{plan_id}")
+def update_subscription_plan(
+    plan_id: int,
+    payload: SubscriptionPlanUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    plan = db.get(SubscriptionPlan, plan_id)
+    if not plan:
+        raise HTTPException(404, "Subscription plan not found")
+    changes = {
+        field: value
+        for field, value in payload.model_dump(exclude_unset=True).items()
+        if value is not None
+    }
+    if plan.name == "Free" and (
+        changes.get("name", "Free") != "Free"
+        or changes.get("is_active") is False
+        or changes.get("price", plan.price) != 0
+    ):
+        raise HTTPException(422, "The Free plan must remain active and cannot be renamed")
+    if changes.get("name", plan.name).casefold() != "free" and changes.get("price", plan.price) <= 0:
+        raise HTTPException(422, "Paid plan prices must be greater than zero")
+    new_name = changes.get("name")
+    if new_name and new_name.lower() != plan.name.lower():
+        if db.scalar(select(SubscriptionPlan.id).where(
+            func.lower(SubscriptionPlan.name) == new_name.lower(),
+        )):
+            raise HTTPException(409, "A plan with this name already exists")
+    for field, value in changes.items():
+        setattr(plan, field, value)
+    if "name" in changes:
+        db.execute(
+            update(ClinicSubscription)
+            .where(ClinicSubscription.plan_id == plan.id)
+            .values(plan=plan.name)
+        )
+    _audit(db, user, "subscription_plan.updated", "subscription_plan", plan.id, plan.name)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A plan with this name already exists")
+    db.refresh(plan)
+    return _subscription_plan_payload(plan)
+
+
+@router.delete("/subscription-plans/{plan_id}", status_code=204)
+def delete_subscription_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    plan = db.get(SubscriptionPlan, plan_id)
+    if not plan:
+        raise HTTPException(404, "Subscription plan not found")
+    if plan.name == "Free":
+        raise HTTPException(409, "The Free plan cannot be deleted")
+    assigned = db.scalar(
+        select(ClinicSubscription.id)
+        .where(or_(
+            ClinicSubscription.plan_id == plan.id,
+            ClinicSubscription.plan == plan.name,
+        ))
+        .limit(1)
+    )
+    if assigned:
+        raise HTTPException(
+            409,
+            "This plan is assigned to one or more clinics or hospitals. Archive it instead.",
+        )
+    db.delete(plan)
+    _audit(db, user, "subscription_plan.deleted", "subscription_plan", plan.id, plan.name)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            409,
+            "This plan is now assigned to an organization and cannot be deleted. Archive it instead.",
+        )
+
+
+def _stripe_value(resource, key: str):
+    if isinstance(resource, dict):
+        return resource.get(key)
+    return getattr(resource, key, None)
+
+
+@router.get("/payments")
+def list_subscription_payments(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    offset = (page - 1) * page_size
+    total = db.scalar(select(func.count(StripePayment.id))) or 0
+    net_amount = StripePayment.amount - StripePayment.refunded_amount
+    unrefunded_tax = func.coalesce(
+        func.coalesce(StripePayment.tax_amount, 0)
+        * net_amount
+        / func.nullif(StripePayment.amount, 0),
+        0,
+    )
+    revenue_rows = db.execute(
+        select(
+            StripePayment.currency,
+            func.sum(net_amount - unrefunded_tax),
+        )
+        .where(StripePayment.status.in_(("Paid", "Partially refunded", "Refunded")))
+        .group_by(StripePayment.currency)
+    ).all()
+    rows = db.execute(
+        select(StripePayment, Clinic)
+        .join(Clinic, StripePayment.clinic_id == Clinic.id)
+        .order_by(StripePayment.created_at.desc(), StripePayment.id.desc())
+        .offset(offset)
+        .limit(page_size)
+    ).all()
+    payouts = db.scalars(
+        select(StripePayout).order_by(StripePayout.created_at.desc(), StripePayout.id.desc()).limit(100)
+    ).all()
+    balances = []
+    balance_error = None
+    if settings.stripe_secret_key:
+        stripe.api_key = settings.stripe_secret_key
+        try:
+            balance = stripe.Balance.retrieve()
+        except stripe.StripeError:
+            logger.exception("Could not retrieve the platform Stripe balance")
+            balance_error = "Stripe could not retrieve the available payout balance. Payment records are still available."
+        else:
+            for item in _stripe_value(balance, "available") or []:
+                currency = _stripe_value(item, "currency")
+                amount = _stripe_value(item, "amount")
+                if currency and amount is not None:
+                    balances.append({
+                        "currency": currency.upper(),
+                        "amount": amount_from_minor_units(int(amount), currency),
+                    })
+    return {
+        "items": [
+            {
+                "id": payment.id,
+                "clinic_name": clinic.name,
+                "clinic_type": clinic.clinic_type,
+                "clinic": {
+                    "name": clinic.name,
+                    "clinic_type": clinic.clinic_type,
+                    "email": clinic.email,
+                    "phone": clinic.phone,
+                    "address": clinic.address,
+                    "city": clinic.city,
+                    "state": clinic.state,
+                    "country": clinic.country,
+                    "postal_code": clinic.postal_code,
+                },
+                "plan_name": payment.plan_name,
+                "amount": payment.amount,
+                **invoice_amount_breakdown(payment),
+                "refunded_amount": payment.refunded_amount,
+                "currency": payment.currency,
+                "status": payment.status,
+                "paid_at": payment.paid_at,
+                "created_at": payment.created_at,
+                "invoice_id": invoice_number_for(payment.id),
+            }
+            for payment, clinic in rows
+        ],
+        "total": total,
+        "revenue": [
+            {"currency": currency, "amount": amount or Decimal("0.00")}
+            for currency, amount in revenue_rows
+        ],
+        "page": page,
+        "page_size": page_size,
+        "balances": balances,
+        "balance_error": balance_error,
+        "stripe_configured": bool(settings.stripe_secret_key),
+        "payouts": [
+            {
+                "id": payout.id,
+                "amount": payout.amount,
+                "currency": payout.currency,
+                "status": payout.status,
+                "created_at": payout.created_at,
+                "stripe_payout_id": payout.stripe_payout_id,
+            }
+            for payout in payouts
+        ],
+    }
+
+
+@router.post("/payments/payout")
+def payout_available_balance(
+    payload: StripePayoutRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if not settings.stripe_secret_key:
+        raise HTTPException(503, "Stripe payouts are not configured")
+    request_id = str(payload.request_id)
+    previous_payouts = db.scalars(
+        select(StripePayout).where(StripePayout.request_id == request_id)
+    ).all()
+    if previous_payouts:
+        return {
+            "payouts": [
+                {
+                    "amount": payout.amount,
+                    "currency": payout.currency,
+                    "status": payout.status,
+                    "stripe_payout_id": payout.stripe_payout_id,
+                }
+                for payout in previous_payouts
+            ],
+            "errors": [],
+        }
+    stripe.api_key = settings.stripe_secret_key
+    try:
+        balance = stripe.Balance.retrieve()
+    except stripe.StripeError:
+        logger.exception("Could not retrieve the platform Stripe balance before payout")
+        raise HTTPException(502, "Stripe could not retrieve the available payout balance")
+
+    balances = _stripe_value(balance, "available") or []
+    if not balances:
+        raise HTTPException(409, "There are no available funds to pay out")
+
+    payouts = []
+    errors = []
+    for item in balances:
+        currency = _stripe_value(item, "currency")
+        amount = int(_stripe_value(item, "amount") or 0)
+        if not currency or amount <= 0:
+            continue
+        existing = db.scalar(
+            select(StripePayout).where(
+                StripePayout.request_id == request_id,
+                StripePayout.currency == currency.upper(),
+            )
+        )
+        if existing:
+            payouts.append({
+                "amount": existing.amount,
+                "currency": existing.currency,
+                "status": existing.status,
+                "stripe_payout_id": existing.stripe_payout_id,
+            })
+            continue
+        try:
+            stripe_payout = stripe.Payout.create(
+                amount=amount,
+                currency=currency.lower(),
+                idempotency_key=f"smartclinic-payout-{request_id}-{currency.lower()}",
+            )
+        except stripe.StripeError as exc:
+            logger.exception("Could not create a platform payout in %s", currency.upper())
+            errors.append({
+                "currency": currency.upper(),
+                "detail": getattr(exc, "user_message", None) or "Stripe could not create this payout.",
+            })
+            continue
+        record = StripePayout(
+            stripe_payout_id=_stripe_value(stripe_payout, "id"),
+            request_id=request_id,
+            amount=amount_from_minor_units(amount, currency),
+            currency=currency.upper(),
+            status=_stripe_value(stripe_payout, "status") or "pending",
+        )
+        db.add(record)
+        _audit(
+            db,
+            user,
+            "stripe.payout.created",
+            "stripe_payout",
+            _stripe_value(stripe_payout, "id"),
+            f"{record.amount} {record.currency}",
+        )
+        db.commit()
+        db.refresh(record)
+        payouts.append({
+            "amount": record.amount,
+            "currency": record.currency,
+            "status": record.status,
+            "stripe_payout_id": record.stripe_payout_id,
+        })
+
+    if not payouts and errors:
+        raise HTTPException(502, {"message": "Stripe could not create any payouts", "errors": errors})
+    if not payouts:
+        raise HTTPException(409, "There are no available funds to pay out")
+    return {"payouts": payouts, "errors": errors}
 
 
 @router.get("/notifications")

@@ -11,6 +11,7 @@ from app.services.appointment_scheduling import (
 )
 from app.models.models import Doctor, DoctorBlockedDate, DoctorSchedule
 from app.schemas.schemas import ScheduleCreate, ScheduleResponse
+from app.services.appointment_automation import run_appointment_automation
 
 router = APIRouter(prefix="/doctors", tags=["Doctor Schedules"])
 
@@ -54,12 +55,15 @@ def _replace_weekly_schedule(
             db.add(DoctorSchedule(doctor_id=doctor_id, **data.model_dump()))
 
     db.flush()
-    reschedule_future_appointments_outside_weekly_schedule(
+    rescheduled = reschedule_future_appointments_outside_weekly_schedule(
         db,
         doctor_id,
         changed_by,
     )
     db.commit()
+    for appointment in rescheduled:
+        db.refresh(appointment)
+        run_appointment_automation(db, appointment, "rescheduled")
     return db.scalars(
         select(DoctorSchedule)
         .where(DoctorSchedule.doctor_id == doctor_id)
@@ -125,13 +129,16 @@ def upsert_schedule(
         row = DoctorSchedule(doctor_id=doctor_id, **payload.model_dump())
         db.add(row)
     db.flush()
-    reschedule_future_appointments_outside_weekly_schedule(
+    rescheduled = reschedule_future_appointments_outside_weekly_schedule(
         db,
         doctor_id,
         user.id,
     )
     db.commit()
     db.refresh(row)
+    for appointment in rescheduled:
+        db.refresh(appointment)
+        run_appointment_automation(db, appointment, "rescheduled")
     return row
 
 

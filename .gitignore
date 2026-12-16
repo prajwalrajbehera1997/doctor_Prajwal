@@ -19,3 +19,9 @@ build/
 *.sql
 !database/clinic_management.sql
 !database/migrations/2026_12_04_add_super_admin_clinic_management.sql
+!database/migrations/2026_12_06_add_subscription_plans_and_stripe.sql
+!database/migrations/2026_12_07_add_subscription_payment_ledgers.sql
+!database/migrations/2026_12_08_backfill_manual_subscription_invoices.sql
+!database/migrations/2026_12_09_add_subscription_invoice_taxes.sql
+!database/migrations/2026_12_10_add_appointment_automations.sql
+!database/migrations/2026_12_11_add_clinic_google_and_doctor_registration.sql

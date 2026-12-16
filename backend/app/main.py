@@ -1,16 +1,76 @@
 
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.exc import OperationalError, ProgrammingError, SQLAlchemyError
 
 from app.core.config import settings
-from app.api.routes import auth, appointments, dashboard, management, schedules, super_admin
+from app.api.routes import auth, appointments, dashboard, integrations, management, schedules, super_admin, subscriptions
+from app.database import SessionLocal
+from app.services.appointment_automation import send_due_appointment_reminders
+from app.services.subscriptions import refresh_expired_subscriptions
+
+logger = logging.getLogger(__name__)
+
+
+def _refresh_subscription_statuses() -> bool:
+    with SessionLocal() as db:
+        return refresh_expired_subscriptions(db)
+
+
+async def _subscription_lifecycle():
+    while True:
+        try:
+            changed = await asyncio.to_thread(_refresh_subscription_statuses)
+            if changed:
+                logger.info("Expired clinic subscriptions were moved to Free")
+        except SQLAlchemyError:
+            logger.exception("Could not refresh expired clinic subscriptions")
+        await asyncio.sleep(60 * 60)
+
+
+def _send_due_reminders() -> None:
+    with SessionLocal() as db:
+        send_due_appointment_reminders(db)
+
+
+async def _appointment_reminder_lifecycle():
+    while True:
+        try:
+            await asyncio.to_thread(_send_due_reminders)
+        except SQLAlchemyError:
+            logger.exception("Could not process appointment reminders")
+        except (ValueError, KeyError, RuntimeError):
+            logger.exception("Appointment reminders could not be processed; check the clinic timezone and configuration")
+        await asyncio.sleep(60)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    tasks = [
+        asyncio.create_task(_subscription_lifecycle()),
+        asyncio.create_task(_appointment_reminder_lifecycle()),
+    ]
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 app = FastAPI(
     title="Smart Clinic Management API",
     version="1.0.0",
     docs_url="/docs",
+    lifespan=lifespan,
 )
 
 # CORS configuration
@@ -58,12 +118,25 @@ def _database_error_detail(exc):
             "The configured database was not found. Check the database name in "
             "backend/.env."
         )
+    if code == 1054:
+        return (
+            "The database is reachable, but a required SmartClinic column is "
+            "missing. Back up the existing database and apply pending migrations "
+            "in database/migrations/ in date order, including "
+            "2026_12_10_add_appointment_automations.sql and "
+            "2026_12_11_add_clinic_google_and_doctor_registration.sql. Do not import the "
+            "fresh-install schema over an existing database."
+        )
     if code == 1146:
         return (
             "The database is reachable, but a required SmartClinic table is "
             "missing. Back up the existing database and apply the migrations in "
             "database/migrations/ in date order, including "
-            "2026_12_04_add_super_admin_clinic_management.sql. Do not import the "
+            "2026_12_04_add_super_admin_clinic_management.sql and "
+            "2026_12_06_add_subscription_plans_and_stripe.sql and "
+            "2026_12_07_add_subscription_payment_ledgers.sql and "
+            "2026_12_10_add_appointment_automations.sql and "
+            "2026_12_11_add_clinic_google_and_doctor_registration.sql. Do not import the "
             "fresh-install schema over an existing database."
         )
     return (
@@ -136,3 +209,6 @@ app.include_router(appointments.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(super_admin.router, prefix="/api")
 app.include_router(super_admin.public_router, prefix="/api")
+app.include_router(subscriptions.router, prefix="/api")
+app.include_router(subscriptions.webhook_router, prefix="/api")
+app.include_router(integrations.router, prefix="/api")

@@ -169,6 +169,9 @@ textarea { min-height: 92px; resize: vertical; }
 .profile-extra strong { color: #78909c; }
 .profile-extra span { text-align: right; }
 .profile-form-content { padding: 22px; }
+.whatsapp-opt-in { flex-direction: row; align-items: center; gap: 9px; cursor: pointer; }
+.whatsapp-opt-in input[type="checkbox"] { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: #087f8c; }
+.whatsapp-opt-in span { min-width: 0; line-height: 1.45; }
 .phone-input-row { display: grid; grid-template-columns: auto minmax(0,1fr); }
 .phone-country-code { display: flex; align-items: center; padding: 0 12px; border: 1px solid #dfe8ec; border-right: 0; border-radius: 8px 0 0 8px; background: #f4f7f9; color: #536d7c; white-space: nowrap; }
 .phone-input-row input { border-top-left-radius: 0; border-bottom-left-radius: 0; }
@@ -278,10 +281,98 @@ textarea { min-height: 92px; resize: vertical; }
 .super-admin-profile-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; max-width: 760px; padding: 22px; }
 .super-admin-profile-form button { width: fit-content; }
 .subscription-row-form { display: grid; grid-template-columns: repeat(4,minmax(120px,1fr)) auto; gap: 8px; align-items: center; }
+.subscription-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; margin-bottom: 20px; }
+.subscription-summary-card { display: flex; align-items: center; gap: 12px; padding: 16px; }
+.subscription-summary-icon { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 10px; background: #e4f5f5; color: #087f8c; }
+.subscription-summary-card div { display: grid; gap: 3px; }
+.subscription-summary-card small, .subscription-org-type { color: #78909c; font-size: 12px; }
+.subscription-summary-card strong { font-size: 22px; }
+.subscription-plan-manager { margin-bottom: 20px; overflow: hidden; }
+.subscription-plan-manager > .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.subscription-plan-manager > .panel-heading h2, .subscription-account-panel .panel-heading h2 { margin: 0; font-size: 17px; }
+.subscription-plan-manager > .panel-heading p, .subscription-account-panel .panel-heading p { margin: 5px 0 0; color: #78909c; font-size: 13px; }
+.subscription-plan-form { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; padding: 18px 20px 20px; }
+.subscription-features-field { grid-column: span 2; }
+.subscription-features-field textarea { min-height: 82px; }
+.subscription-plan-form-actions { display: flex; align-items: end; justify-content: flex-end; gap: 8px; }
+.subscription-plan-form-actions .primary-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; }
+.subscription-plan-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; padding: 0 20px 20px; }
+.subscription-plan-card { min-width: 0; padding: 16px; border: 1px solid #e7edf0; border-radius: 10px; }
+.subscription-plan-card.archived { background: #f8fafb; }
+.subscription-plan-card-heading { display: flex; justify-content: space-between; align-items: start; gap: 10px; }
+.subscription-plan-card-heading h3 { margin: 10px 0 0; font-size: 17px; }
+.subscription-plan-card-heading > strong { color: #087f8c; font-size: 13px; text-align: right; }
+.subscription-plan-card > p { min-height: 38px; margin: 10px 0; color: #78909c; font-size: 13px; }
+.subscription-plan-card ul { min-height: 60px; padding-left: 18px; color: #536d7c; font-size: 12px; line-height: 1.7; }
+.subscription-plan-actions { display: flex; gap: 8px; }
+.subscription-plan-actions button { padding: 8px 11px; font-size: 12px; }
+.subscription-plan-delete { display: inline-flex; align-items: center; gap: 5px; }
+.subscription-account-panel { overflow: hidden; }
+.subscription-org-type { display: block; margin-top: 4px; }
+.clinic-subscription-page { display: grid; gap: 18px; }
+.clinic-subscription-page .page-heading { margin-bottom: 0; }
+.subscription-grace-notice { padding: 14px 16px; border: 1px solid #f1d59b; border-radius: 10px; background: #fff7e6; color: #805817; font-size: 13px; line-height: 1.5; }
+.subscription-manage-button { display: inline-flex; align-items: center; gap: 8px; }
+.subscription-security-note { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid #dcecee; border-radius: 10px; background: #edf8f8; color: #087f8c; }
+.subscription-security-note p { margin: 0; color: #536d7c; font-size: 13px; }
+.current-subscription-card { display: flex; align-items: center; gap: 16px; padding: 20px; }
+.current-subscription-icon { flex: 0 0 46px; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 12px; background: #e4f5f5; color: #087f8c; }
+.current-subscription-main { min-width: 0; flex: 1; }
+.current-subscription-main h2 { margin: 4px 0; font-size: 20px; }
+.current-subscription-main p { margin: 0; color: #78909c; font-size: 13px; }
+.current-subscription-meta { display: grid; justify-items: end; gap: 6px; }
+.current-subscription-meta small { color: #78909c; font-size: 12px; }
+.subscription-options-heading h2 { margin: 0; font-size: 20px; }
+.subscription-options-heading p { margin: 5px 0 0; color: #78909c; font-size: 13px; }
+.subscription-setup-note { padding: 12px 14px; border-radius: 8px; background: #fff1d6; color: #805817; font-size: 13px; }
+.demo-checkout-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 20px; background: rgba(15,31,42,.56); }
+.demo-checkout-dialog { position: relative; width: min(100%, 480px); padding: 28px; border-radius: 16px; background: #fff; box-shadow: 0 24px 70px rgba(11,30,41,.25); }
+.demo-checkout-dialog h2 { margin: 8px 0 12px; font-size: 22px; }
+.demo-checkout-disclaimer { padding: 12px; border-radius: 8px; background: #fff1d6; color: #805817; font-size: 13px; }
+.demo-checkout-summary { display: flex; justify-content: space-between; gap: 12px; padding: 16px 0; border-bottom: 1px solid #e6edf0; }
+.demo-checkout-summary strong { color: #087f8c; }
+.demo-checkout-footnote { color: #536d7c; font-size: 13px; line-height: 1.5; }
+.demo-checkout-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.demo-checkout-close { position: absolute; top: 16px; right: 16px; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 8px; background: #f0f5f6; color: #536d7c; cursor: pointer; }
+.clinic-plan-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; align-items: stretch; }
+.clinic-plan-card { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 22px; }
+.clinic-plan-card.current { border: 2px solid #087f8c; padding: 21px; box-shadow: 0 8px 24px rgba(8,127,140,.1); }
+.clinic-plan-current-label { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; margin-bottom: 12px; color: #087f8c; font-size: 12px; font-weight: 800; }
+.clinic-plan-cycle { color: #78909c; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.clinic-plan-card h3 { margin: 8px 0; font-size: 21px; }
+.clinic-plan-description { min-height: 40px; margin: 0; color: #78909c; font-size: 13px; }
+.clinic-plan-price { margin: 19px 0; color: #087f8c; font-size: 23px; }
+.clinic-plan-card ul { display: grid; gap: 11px; flex: 1; padding: 0; margin: 0 0 22px; list-style: none; }
+.clinic-plan-card li { display: flex; align-items: flex-start; gap: 8px; color: #536d7c; font-size: 13px; }
+.clinic-plan-card li svg { flex: 0 0 16px; color: #087f8c; }
+.clinic-plan-card > button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; }
+.clinic-plan-card > button:disabled { cursor: not-allowed; opacity: .7; }
+.subscription-manage-hint { margin: -4px 0 0; color: #78909c; font-size: 12px; }
 .clinic-registration-card { max-width: 780px; }
 .clinic-registration-card h2.form-section-title { margin: 0; font-size: 16px; }
 .clinic-registration-card .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .clinic-registration-page { align-items: start; }
+.payments-overview { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin-bottom: 18px; }
+.payments-balance-card, .payments-revenue-card { padding: 20px; }
+.payments-card-heading { display: flex; align-items: center; gap: 12px; }
+.payments-card-heading h2, .payments-revenue-card h2 { margin: 0; font-size: 18px; }
+.payments-card-heading p { margin: 4px 0 0; color: #78909c; font-size: 12px; }
+.payments-revenue-card > h2 { margin: 7px 0 14px; }
+.payments-balance-list { display: grid; gap: 9px; padding: 0; margin: 16px 0; list-style: none; }
+.payments-balance-list li { display: flex; justify-content: space-between; gap: 12px; color: #78909c; font-size: 13px; }
+.payments-balance-list strong { color: #243b4a; font-size: 15px; }
+.payments-empty-note, .payments-destination-note, .payments-revenue-card > small { display: block; color: #78909c; font-size: 12px; line-height: 1.5; }
+.payments-payout-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin: 8px 0 10px; }
+.payments-refresh { display: inline-flex; align-items: center; gap: 7px; }
+.payments-history-panel { overflow: hidden; margin-bottom: 18px; }
+.payments-history-panel code { display: inline-block; max-width: 180px; overflow: hidden; color: #536d7c; font-size: 11px; text-overflow: ellipsis; vertical-align: middle; }
+.payments-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 14px 18px; color: #78909c; font-size: 12px; }
+.payments-pagination > div { display: flex; gap: 8px; }
+.payments-pagination button { display: grid; width: 34px; height: 34px; place-items: center; padding: 0; }
+.invoice-download { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.invoice-download > button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; white-space: nowrap; }
+.invoice-download > small { max-width: 180px; color: #b42318; font-size: 11px; }
+.clinic-invoice-panel > .alert { margin: 0 18px 14px; }
 @media (max-width: 900px) {
   .app-shell { grid-template-columns: 76px minmax(0,1fr); }
   .brand span:last-child, .nav-link span { display: none; }
@@ -298,6 +389,9 @@ textarea { min-height: 92px; resize: vertical; }
   .super-admin-sidebar .brand span:last-child, .super-admin-sidebar .nav-link span { display: inline; }
   .super-admin-stat-grid { grid-template-columns: repeat(2,minmax(150px,1fr)); }
   .subscription-row-form { grid-template-columns: repeat(2,minmax(120px,1fr)); }
+  .subscription-plan-grid, .clinic-plan-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .payments-overview { grid-template-columns: 1fr; }
+  .subscription-plan-form { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 620px) {
   .app-shell { display: block; }
@@ -349,4 +443,12 @@ textarea { min-height: 92px; resize: vertical; }
   .super-admin-modal-heading { margin-inline: -14px; }
   .subscription-row-form { grid-template-columns: 1fr; }
   .super-admin-single-stat { grid-template-columns: 1fr; }
+  .subscription-summary, .subscription-plan-grid, .clinic-plan-grid, .subscription-plan-form { grid-template-columns: 1fr; }
+  .payments-overview { grid-template-columns: 1fr; }
+  .subscription-features-field { grid-column: auto; }
+  .subscription-plan-form-actions { justify-content: stretch; }
+  .subscription-plan-form-actions button { flex: 1; }
+  .current-subscription-card { align-items: flex-start; flex-wrap: wrap; }
+  .current-subscription-meta { justify-items: start; width: 100%; padding-left: 62px; }
+  .subscription-manage-button { width: 100%; justify-content: center; }
 }

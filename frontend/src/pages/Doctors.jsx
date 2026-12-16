@@ -12,6 +12,9 @@ export default function Doctors() {
   const canCreateDoctors = ['Admin', 'Receptionist'].includes(user?.role);
   const [rows, setRows] = useState([]);
   const [departments, setDepartments] = useState([]);
+  const [registrationRequests, setRegistrationRequests] = useState([]);
+  const [requestDepartments, setRequestDepartments] = useState({});
+  const [reviewingRequest, setReviewingRequest] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -24,11 +27,18 @@ export default function Doctors() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.get('/doctors'), api.get('/departments')])
-      .then(([doctorsResponse, departmentsResponse]) => {
+    Promise.all([
+      api.get('/doctors'),
+      api.get('/departments'),
+      user?.role === 'Admin'
+        ? api.get('/doctor-registration-requests')
+        : Promise.resolve({ data: [] }),
+    ])
+      .then(([doctorsResponse, departmentsResponse, requestsResponse]) => {
         if (active) {
           setRows(doctorsResponse.data);
           setDepartments(departmentsResponse.data);
+          setRegistrationRequests(requestsResponse.data);
         }
       })
       .catch((err) => {
@@ -38,7 +48,48 @@ export default function Doctors() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, []);
+  }, [user?.role]);
+
+  const approveRegistration = async (request) => {
+    const departmentId = Number(requestDepartments[request.id]);
+    if (!departmentId) return;
+    setReviewingRequest(request.id);
+    setError('');
+    setSuccess('');
+    try {
+      const { data } = await api.post(`/doctor-registration-requests/${request.id}/approve`, {
+        department_id: departmentId,
+      });
+      setRows((current) => [...current, data]);
+      setRegistrationRequests((current) => current.filter((row) => row.id !== request.id));
+      setSuccess(`${request.full_name}'s doctor account was approved.`);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not approve doctor registration.');
+    } finally {
+      setReviewingRequest(null);
+    }
+  };
+
+  const rejectRegistration = async (request) => {
+    const reason = window.prompt(`Why are you rejecting ${request.full_name}'s registration?`);
+    if (reason === null) return;
+    if (reason.trim().length < 3) {
+      setError('Enter a rejection reason with at least three characters.');
+      return;
+    }
+    setReviewingRequest(request.id);
+    setError('');
+    setSuccess('');
+    try {
+      await api.post(`/doctor-registration-requests/${request.id}/reject`, { reason: reason.trim() });
+      setRegistrationRequests((current) => current.filter((row) => row.id !== request.id));
+      setSuccess(`${request.full_name}'s registration request was rejected.`);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not reject doctor registration.');
+    } finally {
+      setReviewingRequest(null);
+    }
+  };
 
   const saveDoctor = async (event) => {
     event.preventDefault();
@@ -193,6 +244,44 @@ export default function Doctors() {
           {departments.length === 0 && <p className="patient-form-hint">Create a department before adding a doctor.</p>}
           <div className="form-actions"><button className="secondary-btn" type="button" onClick={closeForm} disabled={saving}>Cancel</button><button className="primary-btn" type="submit" disabled={saving || departments.length === 0}>{saving ? 'Saving...' : editing ? 'Save changes' : 'Create doctor'}</button></div>
         </form>
+      )}
+      {user?.role === 'Admin' && registrationRequests.length > 0 && (
+        <section className="panel">
+          <div className="panel-heading">
+            <h2>Doctor registration requests</h2>
+            <p>Review self-registered doctors and assign a department before approval.</p>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Applicant</th><th>Contact</th><th>Credentials</th><th>Location</th><th>Department and decision</th></tr></thead>
+              <tbody>
+                {registrationRequests.map((request) => (
+                  <tr key={request.id}>
+                    <td><strong>{request.full_name}</strong><br />{request.email}</td>
+                    <td>{request.phone}</td>
+                    <td>{request.registration_number}<br />{[request.specialization, request.qualification].filter(Boolean).join(' · ') || '—'}</td>
+                    <td>{[request.address, request.city, request.state, request.country].filter(Boolean).join(', ')}</td>
+                    <td className="actions">
+                      <select
+                        aria-label={`Department for ${request.full_name}`}
+                        value={requestDepartments[request.id] || ''}
+                        onChange={(event) => setRequestDepartments((current) => ({ ...current, [request.id]: event.target.value }))}
+                        disabled={reviewingRequest === request.id}
+                      >
+                        <option value="">Select department</option>
+                        {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
+                      </select>
+                      <button className="primary-btn compact" type="button" disabled={reviewingRequest === request.id || !requestDepartments[request.id]} onClick={() => approveRegistration(request)}>
+                        {reviewingRequest === request.id ? 'Saving...' : 'Approve'}
+                      </button>
+                      <button className="secondary-btn compact" type="button" disabled={reviewingRequest === request.id} onClick={() => rejectRegistration(request)}>Reject</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
       {scheduleDoctor && user?.role === 'Admin' && (
         <WeeklyScheduleEditor

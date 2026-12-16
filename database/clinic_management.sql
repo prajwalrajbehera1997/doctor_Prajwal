@@ -37,6 +37,7 @@ CREATE TABLE users (
  password_hash VARCHAR(255) NOT NULL,
  full_name VARCHAR(150) NOT NULL,
  phone VARCHAR(30),
+ whatsapp_opt_in BOOLEAN NOT NULL DEFAULT FALSE,
  is_active BOOLEAN NOT NULL DEFAULT TRUE,
  activation_pending BOOLEAN NOT NULL DEFAULT FALSE,
  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -297,19 +298,96 @@ CREATE TABLE clinic_registration_requests (
  INDEX idx_clinic_requests_status_created (status, created_at)
 );
 
+CREATE TABLE doctor_registration_requests (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ clinic_id BIGINT NOT NULL,
+ full_name VARCHAR(150) NOT NULL,
+ email VARCHAR(255) NOT NULL,
+ password_hash VARCHAR(255),
+ phone VARCHAR(30) NOT NULL,
+ registration_number VARCHAR(50) NOT NULL,
+ specialization VARCHAR(100),
+ qualification VARCHAR(255),
+ address TEXT,
+ city VARCHAR(100) NOT NULL,
+ state VARCHAR(100) NOT NULL,
+ country VARCHAR(100) NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+ rejection_reason TEXT,
+ reviewed_by BIGINT,
+ reviewed_at DATETIME,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CONSTRAINT fk_doctor_registration_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
+ CONSTRAINT fk_doctor_registration_reviewer FOREIGN KEY (reviewed_by) REFERENCES users(id),
+ INDEX idx_doctor_registration_clinic_status (clinic_id, status),
+ INDEX idx_doctor_registration_email (email)
+);
+
+CREATE TABLE subscription_plans (
+ id INT AUTO_INCREMENT PRIMARY KEY,
+ name VARCHAR(30) NOT NULL UNIQUE,
+ description VARCHAR(500) NOT NULL DEFAULT '',
+ price DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+ currency CHAR(3) NOT NULL DEFAULT 'INR',
+ billing_interval VARCHAR(10) NOT NULL DEFAULT 'month',
+ features JSON NOT NULL,
+ is_active BOOLEAN NOT NULL DEFAULT TRUE,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO subscription_plans
+ (name, description, price, currency, billing_interval, features, is_active)
+VALUES
+ ('Free', 'Essential tools to get started.', 0.00, 'INR', 'month',
+  JSON_ARRAY('Manage appointments', 'Clinic dashboard'), TRUE);
+
 CREATE TABLE clinic_subscriptions (
  id BIGINT AUTO_INCREMENT PRIMARY KEY,
  clinic_id BIGINT NOT NULL UNIQUE,
+ plan_id INT,
  plan VARCHAR(30) NOT NULL DEFAULT 'Free',
  status VARCHAR(20) NOT NULL DEFAULT 'Active',
  start_date DATE NOT NULL,
  expiry_date DATE,
+ stripe_customer_id VARCHAR(255),
+ stripe_subscription_id VARCHAR(255) UNIQUE,
  CONSTRAINT fk_subscription_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id),
+ CONSTRAINT fk_clinic_subscription_plan FOREIGN KEY (plan_id) REFERENCES subscription_plans(id),
  INDEX idx_subscription_status (status)
 );
 
-INSERT INTO clinic_subscriptions (clinic_id, plan, status, start_date)
-SELECT id, 'Free', 'Active', CURRENT_DATE()
+CREATE TABLE stripe_payments (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ clinic_id BIGINT NOT NULL,
+ stripe_invoice_id VARCHAR(255) NOT NULL UNIQUE,
+ stripe_payment_intent_id VARCHAR(255),
+ plan_name VARCHAR(30) NOT NULL,
+ amount DECIMAL(12,3) NOT NULL,
+ tax_amount DECIMAL(12,3),
+ refunded_amount DECIMAL(12,3) NOT NULL DEFAULT 0.000,
+ currency CHAR(3) NOT NULL,
+ status VARCHAR(20) NOT NULL,
+ paid_at DATETIME,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CONSTRAINT fk_stripe_payment_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id),
+ INDEX idx_stripe_payment_clinic (clinic_id),
+ INDEX idx_stripe_payment_status (status)
+);
+
+CREATE TABLE stripe_payouts (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ stripe_payout_id VARCHAR(255) NOT NULL UNIQUE,
+ request_id CHAR(36) NOT NULL,
+ amount DECIMAL(12,2) NOT NULL,
+ currency CHAR(3) NOT NULL,
+ status VARCHAR(20) NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE INDEX uq_stripe_payout_request_currency (request_id, currency),
+ INDEX idx_stripe_payout_status (status)
+);
+
+INSERT INTO clinic_subscriptions (clinic_id, plan_id, plan, status, start_date)
+SELECT id, (SELECT id FROM subscription_plans WHERE name = 'Free'), 'Free', 'Active', CURRENT_DATE()
 FROM clinics
 WHERE name = 'Smart Clinic';
 
@@ -324,6 +402,68 @@ CREATE TABLE audit_logs (
  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
  INDEX idx_audit_user (user_id),
  INDEX idx_audit_entity (entity_type, entity_id)
+);
+
+CREATE TABLE google_integrations (
+ user_id BIGINT NOT NULL PRIMARY KEY,
+ google_email VARCHAR(255) NOT NULL,
+ access_token_encrypted TEXT NOT NULL,
+ refresh_token_encrypted TEXT NOT NULL,
+ access_token_expires_at DATETIME NOT NULL,
+ spreadsheet_id VARCHAR(255),
+ spreadsheet_initialized BOOLEAN NOT NULL DEFAULT FALSE,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CONSTRAINT fk_google_integrations_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE google_oauth_states (
+ state_hash CHAR(64) NOT NULL PRIMARY KEY,
+ user_id BIGINT NOT NULL,
+ expires_at DATETIME NOT NULL,
+ INDEX idx_google_oauth_states_user (user_id),
+ CONSTRAINT fk_google_oauth_states_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE google_appointment_records (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ user_id BIGINT NOT NULL,
+ appointment_id BIGINT NOT NULL,
+ spreadsheet_row INT,
+ calendar_event_id VARCHAR(255),
+ UNIQUE KEY uq_google_appointment_record_user (user_id, appointment_id),
+ INDEX idx_google_appointment_record_appointment (appointment_id),
+ CONSTRAINT fk_google_appointment_record_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+ CONSTRAINT fk_google_appointment_record_appointment FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE
+);
+
+CREATE TABLE appointment_reminders (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ appointment_id BIGINT NOT NULL UNIQUE,
+ patient_sent BOOLEAN NOT NULL DEFAULT FALSE,
+ doctor_sent BOOLEAN NOT NULL DEFAULT FALSE,
+ CONSTRAINT fk_appointment_reminders_appointment FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE
+);
+
+CREATE TABLE clinic_google_integrations (
+ clinic_id BIGINT NOT NULL PRIMARY KEY,
+ calendar_id VARCHAR(255) NOT NULL,
+ spreadsheet_id VARCHAR(255) NOT NULL,
+ spreadsheet_initialized BOOLEAN NOT NULL DEFAULT FALSE,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CONSTRAINT fk_clinic_google_integration_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE
+);
+
+CREATE TABLE clinic_google_appointment_records (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ clinic_id BIGINT NOT NULL,
+ appointment_id BIGINT NOT NULL,
+ spreadsheet_row INT,
+ calendar_event_id VARCHAR(255),
+ UNIQUE KEY uq_clinic_google_appointment (clinic_id, appointment_id),
+ INDEX idx_clinic_google_appointment (appointment_id),
+ CONSTRAINT fk_clinic_google_record_clinic FOREIGN KEY (clinic_id) REFERENCES clinics(id) ON DELETE CASCADE,
+ CONSTRAINT fk_clinic_google_record_appointment FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE
 );
 
 INSERT INTO roles(name) VALUES ('Admin'),('Receptionist'),('Doctor'),('Patient'),('SuperAdmin');

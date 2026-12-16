@@ -8,3 +8,6 @@ python-jose[cryptography]==3.3.0
 bcrypt==4.2.1
 python-multipart==0.0.20
 email-validator==2.2.0
+stripe==12.2.0
+Babel==2.17.0
+requests==2.32.3

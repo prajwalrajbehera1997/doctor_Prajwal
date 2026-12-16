@@ -15,9 +15,10 @@ from app.services.appointment_scheduling import (
     find_next_available_slots,
 )
 from app.models.models import (
-    Appointment, AppointmentStatusHistory, Department, Doctor, DoctorBlockedDate,
+    Appointment, AppointmentReminder, AppointmentStatusHistory, Department, Doctor, DoctorBlockedDate,
     DoctorBreak, DoctorSchedule, Notification, Patient, Role, User,
 )
+from app.services.appointment_automation import run_appointment_automation
 from app.schemas.schemas import (
     AppointmentCreate, AppointmentResponse, AppointmentUpdate, RescheduleRequest,
 )
@@ -101,7 +102,7 @@ def _reallocate_pending_appointments(
     db: Session,
     confirmed_appointment: Appointment,
     changed_by: int,
-) -> None:
+) -> list[Appointment]:
     pending_appointments = db.scalars(select(Appointment).where(
         Appointment.doctor_id == confirmed_appointment.doctor_id,
         Appointment.appointment_date == confirmed_appointment.appointment_date,
@@ -111,7 +112,7 @@ def _reallocate_pending_appointments(
         Appointment.clinic_id == confirmed_appointment.clinic_id,
     ).order_by(Appointment.id).with_for_update()).all()
     if not pending_appointments:
-        return
+        return []
 
     destinations = find_next_available_slots(
         db,
@@ -185,6 +186,7 @@ def _reallocate_pending_appointments(
                         f"No replacement appointment time was available within {RESCHEDULE_LOOKAHEAD_DAYS} days."
                     ),
                 ))
+    return pending_appointments[:len(destinations)]
 
 
 @router.get("/available-slots")
@@ -373,6 +375,7 @@ def create_appointment(
     db.add(row)
     db.flush()
     row.booking_id = booking_code_for_id(row.id)
+    db.add(AppointmentReminder(appointment_id=row.id))
     db.add(AppointmentStatusHistory(
         appointment_id=row.id,
         old_status=None,
@@ -387,6 +390,7 @@ def create_appointment(
     ))
     db.commit()
     db.refresh(row)
+    run_appointment_automation(db, row, "booked")
     return row
 
 
@@ -483,6 +487,7 @@ def cancel_appointment(
     db.add(AppointmentStatusHistory(appointment_id=row.id, old_status=old, new_status="Cancelled", changed_by=user.id))
     db.commit()
     db.refresh(row)
+    run_appointment_automation(db, row, "cancelled")
     return row
 
 
@@ -524,10 +529,17 @@ def reschedule_appointment(
         appointment_id=row.id, old_status=old_status, new_status=row.status,
         changed_by=user.id, note="Appointment rescheduled",
     ))
+    reminder = db.scalar(select(AppointmentReminder).where(
+        AppointmentReminder.appointment_id == row.id,
+    ))
+    if reminder:
+        reminder.patient_sent = False
+        reminder.doctor_sent = False
     if row.doctor_id and _blocks_slot(row.status):
         _reallocate_pending_appointments(db, row, user.id)
     db.commit()
     db.refresh(row)
+    run_appointment_automation(db, row, "rescheduled")
     return row
 
 
@@ -612,6 +624,7 @@ def update_appointment(
                 subject="Appointment confirmed",
                 message=f"Your appointment {row.booking_id} has been confirmed.",
             ))
+    reallocated_appointments = []
     if (
         row.doctor_id
         and _blocks_slot(row.status)
@@ -621,7 +634,14 @@ def update_appointment(
             or old_doctor_id != row.doctor_id
         )
     ):
-        _reallocate_pending_appointments(db, row, user.id)
+        reallocated_appointments = _reallocate_pending_appointments(db, row, user.id)
     db.commit()
     db.refresh(row)
+    if old_status != row.status and row.status == "Confirmed":
+        run_appointment_automation(db, row, "confirmed")
+    elif old_status != row.status or old_doctor_id != row.doctor_id:
+        run_appointment_automation(db, row, "updated")
+    for reallocated in reallocated_appointments:
+        db.refresh(reallocated)
+        run_appointment_automation(db, reallocated, "confirmed")
     return row

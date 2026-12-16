@@ -14,6 +14,7 @@ import Doctors from './pages/Doctors';
 import Departments from './pages/Departments';
 import Profile from './pages/Profile';
 import WeeklyAvailability from './pages/WeeklyAvailability';
+import ClinicSubscription from './pages/ClinicSubscription';
 import { useAuth } from './context/AuthContext';
 
 const SuperAdminLayout = lazy(() => import('./layouts/SuperAdminLayout'));
@@ -23,6 +24,7 @@ const SuperAdminRequests = lazy(() => import('./pages/SuperAdminRequests'));
 const SuperAdminAdministrators = lazy(() => import('./pages/SuperAdminAdministrators'));
 const SuperAdminOverview = lazy(() => import('./pages/SuperAdminOverview'));
 const SuperAdminSubscriptions = lazy(() => import('./pages/SuperAdminSubscriptions'));
+const SuperAdminPayments = lazy(() => import('./pages/SuperAdminPayments'));
 const SuperAdminReports = lazy(() => import('./pages/SuperAdminReports'));
 const SuperAdminNotifications = lazy(() => import('./pages/SuperAdminNotifications'));
 const SuperAdminAuditLogs = lazy(() => import('./pages/SuperAdminAuditLogs'));
@@ -53,6 +55,11 @@ function ClinicStaffOnly({ children }) {
     : <Navigate to="/dashboard" replace />;
 }
 
+function ClinicAdminOnly({ children }) {
+  const { user } = useAuth();
+  return user?.role === 'Admin' ? children : <Navigate to="/dashboard" replace />;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -73,6 +80,7 @@ export default function App() {
         <Route path="patients" element={<SuperAdminOverview view="patients" />} />
         <Route path="appointments" element={<SuperAdminOverview view="appointments" />} />
         <Route path="subscriptions" element={<SuperAdminSubscriptions />} />
+        <Route path="payments" element={<SuperAdminPayments />} />
         <Route path="reports" element={<SuperAdminReports />} />
         <Route path="notifications" element={<SuperAdminNotifications />} />
         <Route path="audit-logs" element={<SuperAdminAuditLogs />} />
@@ -88,6 +96,7 @@ export default function App() {
         <Route path="/doctors" element={<ClinicStaffOnly><Doctors /></ClinicStaffOnly>} />
         <Route path="/departments" element={<Departments />} />
         <Route path="/profile" element={<Profile />} />
+        <Route path="/subscription" element={<ClinicAdminOnly><ClinicSubscription /></ClinicAdminOnly>} />
         <Route path="/availability" element={<DoctorOnly><WeeklyAvailability /></DoctorOnly>} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
