@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Smart Clinic Management & Appointment Automation System
 
 ## Local development
@@ -85,3 +86,6 @@ The frontend runs at `FRONTEND_URL`. Configure the backend API URL in
 local default). All pages use the shared API client, so changing this value
 updates their API requests together. Restart the Vite dev server after changing
 the `.env` file.
+=======
+# doctor_Prajwal
+>>>>>>> 2e054f843ed11899740344016e2794f8e65c6327
