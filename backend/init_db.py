@@ -2,8 +2,10 @@
 it does nothing when the `roles` table already exists."""
 from pathlib import Path
 
-from sqlalchemy import inspect
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.engine import make_url
 
+from app.core.config import settings
 from app.database import engine
 
 SCHEMA = Path(__file__).parent / "schema" / "clinic_management.sql"
@@ -32,7 +34,19 @@ def split_statements(sql):
     return [s for s in stmts if s]
 
 
+def ensure_database():
+    url = make_url(settings.database_url)
+    admin = create_engine(url._replace(database=None))
+    with admin.begin() as conn:
+        conn.exec_driver_sql(
+            f"CREATE DATABASE IF NOT EXISTS `{url.database}` "
+            "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+        )
+    admin.dispose()
+
+
 def main():
+    ensure_database()
     if inspect(engine).has_table("roles"):
         print("Schema already present; skipping.")
         return
