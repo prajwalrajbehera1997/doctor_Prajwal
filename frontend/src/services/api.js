@@ -1,9 +1,9 @@
 import axios from 'axios';
 
-const baseURL = import.meta.env.VITE_API_BASE_URL?.trim();
+const baseURL = import.meta.env.VITE_API_BASE_URL?.trim() || '/api';
 
-if (!baseURL) {
-  throw new Error('VITE_API_BASE_URL must be set in frontend/.env');
+if (!import.meta.env.VITE_API_BASE_URL?.trim()) {
+  console.error('VITE_API_BASE_URL is not set; API calls will go to /api');
 }
 
 export const api = axios.create({
